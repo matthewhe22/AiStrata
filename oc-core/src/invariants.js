@@ -49,6 +49,17 @@ export function checkInvariants(oc) {
     seen.add(k);
   }
 
+  for (const l of oc.levies.filter((x) => x.voided && (x.payments || []).length)) add('payment_on_voided', `Voided fee ${l.id} has payments recorded`);
+  const certIncome = new Map();
+  for (const t of oc.transactions.filter((x) => x.certificateId)) certIncome.set(t.certificateId, (certIncome.get(t.certificateId) || 0) + 1);
+  for (const [id, n] of certIncome) if (n > 1) add('cert_income_dup', `Certificate ${id} fee is in the cash book ${n} times`);
+  const used = new Map();
+  for (const b of oc.budgets.filter((x) => x.status === 'approved' && x.resolutionId)) used.set(b.resolutionId, (used.get(b.resolutionId) || 0) + 1);
+  for (const [id, n] of used) if (n > 1) add('resolution_reused', `Resolution ${id} approved ${n} budgets`);
+  for (const m of oc.meetings.filter((x) => ['held', 'minuted'].includes(x.status) && x.type !== 'Committee' && oc.lots.length > 2)) {
+    if (!m.noticeSentAt) add('meeting_without_notice', `${m.type} ${m.date} has no notice recorded`, 'warning');
+  }
+
   // Statements reconcile
   for (const b of oc.budgets) {
     const fs = financialStatement(oc, { start: b.fyStart, end: b.fyEnd, label: b.fy });

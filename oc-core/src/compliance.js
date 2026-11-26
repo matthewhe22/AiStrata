@@ -12,6 +12,8 @@ import {
   latestInsurance, lotLabel,
 } from './model.js';
 import { levyStatus, outstandingCents } from './levies.js';
+import { inForce } from './voting.js';
+import { proceedingsResolutionType } from './commands.js';
 import { addDays, addMonths, addYears, addBusinessDays, daysBetween, todayIso, fmtMoney, financialYear, sum } from './util.js';
 
 const SOON_DAYS = 30;
@@ -31,7 +33,9 @@ export function buildObligations(oc, today = todayIso()) {
   const fy = currentFy(oc, today);
   const prevFy = financialYear(addDays(fy.start, -1), oc.settings.fyEnd);
   const completed = (key) => oc.completions?.[key];
+  const created = (oc.createdAt || '').slice(0, 10);
   const push = (o) => {
+    if (o.due && created && o.due < created && !o.status) o = { ...o, due: addDays(created, 30), setup: true };
     const done = o.done ?? Boolean(completed(o.key));
     out.push({
       required: true,
@@ -43,7 +47,7 @@ export function buildObligations(oc, today = todayIso()) {
 
   // ---------------------------------------------------------------- setup
   const t = totals(oc);
-  const missingOwner = oc.lots.filter((l) => !(l.owners || []).some((o) => o.name && (o.postalAddress || o.email)));
+  const missingOwner = oc.lots.filter((l) => !(l.owners || []).some((o) => o.name && (o.postalAddress || o.email || o.hasEmail)));
   const missingEnt = oc.lots.filter((l) => !(Number(l.entitlement) > 0) || !(Number(l.liability) > 0));
   push({
     key: 'register',
@@ -66,16 +70,16 @@ export function buildObligations(oc, today = todayIso()) {
   const oh = oc.officeHolders;
   push({
     key: 'office-holders',
-    title: 'Chairperson and secretary appointed',
+    title: 'Chairperson elected (and a secretary, recommended)',
     category: 'Governance',
     ref: cite('s98', 's99'),
-    why: 'Without a manager, the OC needs a chairperson to run meetings and a secretary to keep records and send notices. A chairperson has no financial authority on their own.',
-    how: oh.chairpersonLotId && oh.secretaryLotId
-      ? `Chair: ${lotLabel(oc, oh.chairpersonLotId)} · Secretary: ${lotLabel(oc, oh.secretaryLotId)}`
+    why: 'The OC elects a chairperson at a general meeting; lot owners may also elect a secretary, which is strongly recommended without a manager so someone keeps the records and sends notices. A chairperson has no financial authority on their own.',
+    how: oh.chairpersonLotId
+      ? `Chair: ${lotLabel(oc, oh.chairpersonLotId)}${oh.secretaryLotId ? ` · Secretary: ${lotLabel(oc, oh.secretaryLotId)}` : ' · no secretary recorded'}`
       : 'Elect them at the next general meeting (or by ballot) and record them in Settings → Office holders.',
-    done: Boolean(oh.chairpersonLotId && oh.secretaryLotId),
-    due: oh.chairpersonLotId && oh.secretaryLotId ? null : today,
-    required: tier !== 5,
+    done: Boolean(oh.chairpersonLotId),
+    due: oh.chairpersonLotId ? null : today,
+    required: true,
     route: 'settings',
   });
 
@@ -105,17 +109,17 @@ export function buildObligations(oc, today = todayIso()) {
       : budget ? 'Draft budget ready — approve it by resolution (AGM or ballot).' : 'Prepare a draft budget in Money → Budget.',
     done: budget?.status === 'approved',
     due: budget?.status === 'approved' ? null : fy.start,
-    route: 'budget',
+    route: 'money',
   });
 
   if (budget?.status === 'approved') {
     const raised = oc.levies.some((l) => l.fy === fy.label && !l.voided);
     push({
       key: `levies-${fy.label}`,
-      title: `Fee notices raised for FY ${fy.label}`,
+      title: `Fees raised for FY ${fy.label}`,
       category: 'Money',
       ref: cite('s28', 's31'),
-      why: 'Each lot owner pays fees in proportion to lot liability; each instalment is a fee notice giving 28 days to pay.',
+      why: 'Each lot owner pays fees in proportion to lot liability; each instalment needs a fee notice giving 28 days to pay.',
       how: raised ? 'Fee run created.' : 'Run the fee run in Levies → Raise fees.',
       done: raised,
       due: raised ? null : fy.start,
@@ -123,8 +127,23 @@ export function buildObligations(oc, today = todayIso()) {
     });
   }
 
-  // ---------------------------------------------------------------- arrears ladder (s 31, 32, 163)
+  // ---------------------------------------------------------------- fee notices actually given (s 31)
   const live = oc.levies.filter((l) => !l.voided);
+  const unsent = live.filter((l) => l.issueDate <= today && outstandingCents(l) > 0 && !(l.notices || []).some((n) => n.type === 'fee'));
+  if (unsent.length) {
+    push({
+      key: `fee-notices-${unsent.map((l) => l.id).sort().join('.').slice(0, 120)}`,
+      title: `Send ${unsent.length} fee notice${unsent.length === 1 ? '' : 's'} and record them as given`,
+      category: 'Money',
+      ref: cite('s31'),
+      why: 'Fees fall due 28 days after a fee notice is given. Until a notice is recorded, no interest accrues and the arrears steps (final notice, VCAT) cannot start.',
+      how: 'Levies → Fee notice for each lot → send it → record the date given.',
+      due: unsent.map((l) => l.issueDate).sort()[0],
+      route: 'levies',
+    });
+  }
+
+  // ---------------------------------------------------------------- arrears ladder (s 31, 32, 163)
   const ladder = new Map(); // lotId -> { final: [...], vcat: [...] }
   for (const levy of live) {
     const st = levyStatus(oc, levy, today);
@@ -156,7 +175,13 @@ export function buildObligations(oc, today = todayIso()) {
         category: 'Arrears',
         ref: cite('s163', 's30'),
         why: 'The final notice expired unpaid. The OC may now apply to VCAT for an order to pay (consider a payment plan first).',
-        how: 'Decide by resolution whether to apply to VCAT; record the decision in Meetings & votes.',
+        how: (() => {
+          const owed = sum(b.vcat, (x) => x.st.owingCents + x.st.interestCents);
+          const type = proceedingsResolutionType(oc, owed, today);
+          return type
+            ? `Starting a VCAT proceeding needs ${type === 'ordinary' ? 'an ordinary' : 'a special'} resolution — the claim is ${type === 'ordinary' ? 'no more' : 'more'} than twice the current annual fees (s 18). Record the resolution in Meetings & votes.`
+            : 'Agree the decision with the other owner and record it in Meetings & votes.';
+        })(),
         due: b.vcat.map((x) => x.st.since).sort()[0],
         required: false,
         route: 'levies',
@@ -167,7 +192,19 @@ export function buildObligations(oc, today = todayIso()) {
   // ---------------------------------------------------------------- meetings
   if (req.agm === 'required') {
     const last = lastAgm(oc);
-    const due = last ? addMonths(last.date, STATUTORY.agmMaxGapMonths) : oc.profile.registeredDate ? addMonths(oc.profile.registeredDate, 12) : addMonths(today, 3);
+    const due = last ? addMonths(last.date, STATUTORY.agmMaxGapMonths) : addMonths(today, 3);
+    if (!last && oc.profile.registeredDate && !oc.meetings.some((m) => m.status === 'held' || m.status === 'minuted')) {
+      push({
+        key: 'first-meeting',
+        title: 'First meeting of the owners corporation',
+        category: 'Meetings',
+        ref: cite('s66', 's67'),
+        why: 'The developer (applicant for registration) must convene the first meeting within 6 months of the plan being registered, and hand over the documents listed in s 67 (plan, rules, insurance, contracts, budget, maintenance information).',
+        how: `Plan registered ${oc.profile.registeredDate}. If the first meeting has not happened, ask the developer to convene it, or hold a general meeting yourselves; collect the s 67 documents into Documents.`,
+        due: addMonths(oc.profile.registeredDate, STATUTORY.firstMeetingMonths),
+        route: 'meetings',
+      });
+    }
     const next = upcomingMeetings(oc, today).find((m) => m.type === 'AGM');
     push({
       key: `agm-${last ? last.date : 'first'}`,
@@ -221,13 +258,27 @@ export function buildObligations(oc, today = todayIso()) {
       route: 'meetings',
     });
   }
+  for (const mo of oc.motions.filter((x) => x.status === 'interim_special' && x.decidedAt)) {
+    push({
+      key: `isr-notice-${mo.id}`,
+      title: `Send notice of interim special resolution — “${mo.title}”`,
+      category: 'Meetings',
+      ref: cite('s97'),
+      why: 'Within 14 days, every lot owner must receive notice of the interim special resolution (with the minutes if passed at a meeting, or the text if by ballot), stating it becomes a special resolution after 29 days unless owners holding more than 25% of the votes petition the secretary.',
+      how: 'Meetings & votes → the resolution → Interim special notice → send it, then mark done.',
+      due: addDays(mo.decidedAt, 14),
+      route: 'meetings',
+    });
+  }
   for (const mo of oc.motions.filter((x) => (x.status === 'interim' || x.status === 'interim_special') && x.effectiveFrom > today)) {
     push({
       key: `interim-${mo.id}`,
       title: `Interim resolution takes effect — “${mo.title}”`,
       category: 'Meetings',
       ref: cite(mo.status === 'interim' ? 's78' : 's97'),
-      why: 'An interim resolution cannot be acted on for 29 days. Owners may call a special general meeting in that time to reconsider it.',
+      why: mo.status === 'interim'
+        ? 'An interim resolution (no quorum) cannot be acted on for 29 days. If notice of a special general meeting is given in that time, it takes effect only if confirmed at that meeting (s 78(4)).'
+        : 'An interim special resolution becomes a special resolution after 29 days unless owners with more than 25% of the total votes petition the secretary (s 97(5)).',
       how: `Do not act on it before ${mo.effectiveFrom}.`,
       due: mo.effectiveFrom,
       required: false,
@@ -265,30 +316,34 @@ export function buildObligations(oc, today = todayIso()) {
     });
   }
 
-  // ---------------------------------------------------------------- insurance
-  const insReq = req.insurance === 'required' && oc.profile.hasCommonPropertyBuildings !== false && !oc.profile.servicesOnly;
-  for (const [kind, title, ref, why] of [
-    ['building', 'Building (reinstatement & replacement) insurance', cite('s59'), 'The OC must insure all buildings it is liable to insure for reinstatement and replacement.'],
-    ['public_liability', 'Public liability insurance (min. $20m)', cite('s60'), 'The OC must hold public liability cover for the common property — at least $20 million under the Regulations.'],
+  // ---------------------------------------------------------------- insurance (s 59–65)
+  const ins = insuranceRequirements(oc, today);
+  for (const [kind, title, ref, why, required] of [
+    ['building', 'Building (reinstatement & replacement) insurance', ins.multiLevel ? cite('s59', 's61') : cite('s59'), ins.buildingWhy, ins.building],
+    ['public_liability', 'Public liability insurance (min. $20m)', cite('s60'), ins.publicLiabilityWhy, ins.publicLiability],
   ]) {
     const cur = currentInsurance(oc, kind, today);
     const latest = latestInsurance(oc, kind);
-    const renewDue = latest ? addDays(latest.to, 0) : today;
+    const renewDue = latest ? latest.to : today;
     const lowPl = kind === 'public_liability' && cur && cur.sumInsuredCents < STATUTORY.publicLiabilityMinCents;
+    if (!required && !cur) {
+      push({ key: `ins-${kind}-info`, title: `${title} — not compulsory for your OC`, category: 'Insurance', ref, why, how: 'Recorded for information. Check each owner’s own policy covers shared structures.', required: false, route: 'insurance' });
+      continue;
+    }
     push({
       key: `ins-${kind}-${latest ? latest.to : 'none'}`,
       title: cur ? `Renew ${title.toLowerCase()}` : `${title} is not in place`,
       category: 'Insurance',
       ref,
       why: lowPl ? `${why} Current cover ${fmtMoney(cur.sumInsuredCents)} is below the minimum.` : why,
-      how: cur ? `${cur.insurer} policy ${cur.policyNo} expires ${cur.to}. Get renewal quotes ~${oc.settings.insuranceReminderDays} days before.` : 'Arrange cover (a combined residential strata policy usually covers both) and record it in Insurance.',
+      how: cur ? `${cur.insurer} policy ${cur.policyNo} expires ${cur.to}.${kind === 'building' && ins.multiLevel && !cur.coversAllLots ? ' Multi-level plan: confirm the policy covers all lots (s 61).' : ''} Get renewal quotes ~${oc.settings.insuranceReminderDays} days before.` : 'Arrange cover (a combined residential strata policy usually covers both) and record it in Insurance.',
       due: cur && !lowPl ? renewDue : today,
-      status: cur && !lowPl ? (daysBetween(today, renewDue) <= oc.settings.insuranceReminderDays ? 'due_soon' : 'upcoming') : (insReq ? 'overdue' : 'upcoming'),
-      required: insReq,
+      status: cur && !lowPl ? (daysBetween(today, renewDue) <= oc.settings.insuranceReminderDays ? 'due_soon' : 'upcoming') : (required ? 'overdue' : 'upcoming'),
+      required,
       route: 'insurance',
     });
   }
-  if (req.valuation === 'required' && insReq) {
+  if (req.valuation === 'required' && ins.building) {
     const last = [...oc.valuations].sort((a, b) => (a.date < b.date ? 1 : -1))[0];
     push({
       key: `valuation-${last ? last.date : 'none'}`,
@@ -330,7 +385,7 @@ export function buildObligations(oc, today = todayIso()) {
         why: 'The OC must repair and maintain common property. Spending needs an OC decision (or the committee’s, within any delegation).',
         how: `Status: ${w.status}. ${w.quotes?.length ? `${w.quotes.length} quote(s) on file.` : 'Get at least one quote.'}`,
         due: w.priority === 'urgent' ? addDays(w.reportedAt, 2) : addDays(w.reportedAt, 30),
-        route: 'maintenance',
+        route: 'repairs',
       });
     }
   }
@@ -357,14 +412,14 @@ export function buildObligations(oc, today = todayIso()) {
     why: 'Not required for tier 4/5, but a simple 10-year plan and a small maintenance fund smooth big costs like roof or paint jobs.',
     how: oc.settings.maintenancePlanOptIn ? 'Opted in — keep the plan in Documents and fund it via the maintenance fund budget line.' : 'Optional — consider at the next AGM.',
     required: false,
-    route: 'maintenance',
+    route: 'repairs',
   });
   push({
     key: 'records',
     title: 'Keep records for 7 years',
     category: 'Records',
     ref: cite('s144', 's145', 's146'),
-    why: 'Minutes, financial records, the register, contracts, insurance and correspondence must be kept for at least 7 years and be available to owners free of charge.',
+    why: 'Minutes, financial records, the register, contracts, insurance and correspondence must be kept for at least 7 years (ballot papers and voting records 12 months; proxies 12 months after they lapse) and be available to owners free of charge.',
     how: `${oc.documents.length} document(s) in the vault.`,
     required: false,
     route: 'documents',
@@ -408,3 +463,40 @@ export function arrearsSummary(oc, today = todayIso()) {
 }
 
 export { tierOf };
+
+/**
+ * Which insurance the Act requires of this OC (s 59–63, s 7A):
+ *  - tier 5: exempt from s 59–62 (recommended only);
+ *  - s 63: no common property + unanimous resolution -> owners insure themselves;
+ *  - s 61: multi-level -> OC insures all lots (building + public liability);
+ *  - s 61A: multiple single dwellings + unanimous resolution -> owners insure their dwellings
+ *    (public liability for common property is still required);
+ *  - s 59: buildings the OC is liable to insure; s 60: public liability for common property.
+ */
+export function insuranceRequirements(oc, today = todayIso()) {
+  const p = oc.profile;
+  const a = p.insuranceArrangements || {};
+  const res = (id) => id && inForce(oc.motions.find((m) => m.id === id), today);
+  if (tierOf(oc) === 5) {
+    const why = 'Two-lot OCs are exempt from compulsory OC insurance (s 7A), but shared structures and common property should still be insured by someone.';
+    return { building: false, publicLiability: false, multiLevel: p.multiLevel, buildingWhy: why, publicLiabilityWhy: why };
+  }
+  const s63 = !p.hasCommonProperty && res(a.s63ResolutionId);
+  const s61A = p.singleDwellings && !p.multiLevel && res(a.s61AResolutionId);
+  const building = !s63 && (p.multiLevel || (p.hasCommonPropertyBuildings && !s61A));
+  const publicLiability = !s63 && (p.multiLevel || p.hasCommonProperty);
+  return {
+    building,
+    publicLiability,
+    multiLevel: p.multiLevel,
+    buildingWhy: p.multiLevel
+      ? 'A building on the plan is above or below another lot or common property, so the OC must insure all lots on the plan for reinstatement and replacement (s 59, s 61).'
+      : s61A ? 'The owners resolved unanimously that each owner insures their own dwelling (s 61A).'
+        : s63 ? 'The owners resolved unanimously that each owner arranges their own insurance (s 63).'
+          : p.hasCommonPropertyBuildings ? 'The OC must insure all buildings it is liable to insure for reinstatement and replacement (s 59).'
+            : 'No buildings on common property are recorded for the OC to insure.',
+    publicLiabilityWhy: s63
+      ? 'No common property and a unanimous resolution under s 63: owners arrange their own insurance.'
+      : 'The OC must hold public liability cover for the common property — at least $20 million under the Regulations (s 60). This applies even where owners insure their own dwellings.',
+  };
+}

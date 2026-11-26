@@ -36,14 +36,21 @@ function byCategory(txs) {
  */
 export function financialStatement(oc, period) {
   const fy = period.start ? period : financialYear(period, oc.settings.fyEnd);
-  const inYear = oc.transactions.filter((t) => t.date >= fy.start && t.date <= fy.end);
+  const ob = opening(oc);
+  // If the books were opened part-way through this year, the statement starts on the
+  // opening-balance date: earlier transactions are already inside the opening balance.
+  const startsMidYear = ob.date && ob.date > fy.start && ob.date <= fy.end;
+  const from = startsMidYear ? ob.date : fy.start;
+  const inYear = oc.transactions.filter((t) => t.date >= from && t.date <= fy.end && !(ob.date && t.date < ob.date));
+  const closingCheck = fundBalances(oc, fy.end);
   const funds = ['admin', 'maintenance'].map((fund) => {
     const tx = inYear.filter((t) => t.fund === fund);
     const income = tx.filter((t) => t.type === 'income');
     const expense = tx.filter((t) => t.type === 'expense');
-    const openingBal = fundBalances(oc, addDays(fy.start, -1))[fund];
+    const openingBal = startsMidYear ? ob[fund] : fundBalances(oc, addDays(fy.start, -1))[fund];
     const incomeCents = sum(income, (t) => t.amountCents);
     const expenseCents = sum(expense, (t) => t.amountCents);
+    const closingCents = openingBal + incomeCents - expenseCents;
     return {
       fund,
       label: fund === 'admin' ? 'Administrative fund' : 'Maintenance fund',
@@ -53,7 +60,9 @@ export function financialStatement(oc, period) {
       incomeCents,
       expenseCents,
       surplusCents: incomeCents - expenseCents,
-      closingCents: openingBal + incomeCents - expenseCents,
+      closingCents,
+      // Independent check: the statement must agree with the cash book balance at year end.
+      reconciles: closingCents === closingCheck[fund],
     };
   }).filter((f) => f.fund === 'admin' || f.incomeCents || f.expenseCents || f.openingCents);
 
@@ -92,7 +101,8 @@ export function financialStatement(oc, period) {
     prepaidCents: prepaid,
     budget: budget ? { status: budget.status, totals: budgetTotals(budget), comparison: budgetCmp } : null,
     transactionCount: inYear.length,
-    reconciles: sum(funds, (f) => f.closingCents) === sum(funds, (f) => f.openingCents) + totalIncome - totalExpense,
+    reconciles: funds.every((f) => f.reconciles),
+    periodStart: from,
   };
 }
 

@@ -7,11 +7,22 @@ const admin = (today = TODAY) => ({ actor: { email: 'sec@example.com' }, role: '
 
 function threeLotOc({ ents = [40, 30, 30], gst = false } = {}) {
   let o = oc.emptyOc({ id: 't' });
-  o.members.push({ email: 'sec@example.com', role: 'admin', lotId: null });
+  o.members.push({ id: 'mem_admin', label: 'Secretary', userId: 'u-admin', role: 'admin', lotId: null });
   const run = (type, payload, ctx = admin()) => { const r = oc.applyCommand(o, { type, payload }, ctx); o = r.oc; return r.result; };
   run('updateProfile', { name: 'Test OC', planNumber: 'ps 1 2 3', gstRegistered: gst, bank: { name: 'OC1', bsb: '000-000', account: '1' } });
   const ids = ents.map((e, i) => run('upsertLot', { number: String(i + 1), entitlement: e, liability: e, owners: [{ name: `Owner ${i + 1}`, postalAddress: 'x' }] }).id);
   return { get: () => o, run, ids };
+}
+
+/** Pass a motion through a properly noticed meeting (or a ballot for tier 5). */
+function passMotion(t, { title = 'Motion', category = 'general', type = 'ordinary', meetingDate = '2026-06-20', votes } = {}) {
+  const noticeDay = oc.addDays(meetingDate, -20);
+  const mtg = t.run('createMeeting', { type: 'SGM', date: meetingDate }, admin(oc.addDays(noticeDay, -5))).id;
+  const mo = t.run('createMotion', { meetingId: mtg, type, title, category }, admin(oc.addDays(noticeDay, -5))).id;
+  t.run('sendMeetingNotice', { id: mtg, date: noticeDay }, admin(noticeDay));
+  t.ids.forEach((id, i) => t.run('castVote', { motionId: mo, lotId: id, vote: votes ? votes[i] : 'for' }, admin(meetingDate)));
+  t.run('recordMeetingHeld', { id: mtg, attendance: t.ids.map((lotId) => ({ lotId, mode: 'person' })) }, admin(meetingDate));
+  return mo;
 }
 
 // ------------------------------------------------------------ util
@@ -51,10 +62,7 @@ test('tier engine follows s 7', () => {
 
 // ------------------------------------------------------------ levies
 function approvedBudget(t, amount = '10000.01', fyStart = '2026-07-01') {
-  const mtg = t.run('createMeeting', { type: 'AGM', date: '2026-06-20' }, admin('2026-05-01')).id;
-  const mo = t.run('createMotion', { meetingId: mtg, type: 'ordinary', title: 'Budget' }, admin('2026-05-01')).id;
-  t.ids.forEach((id) => t.run('castVote', { motionId: mo, lotId: id, vote: 'for' }, admin('2026-06-20')));
-  t.run('recordMeetingHeld', { id: mtg, attendance: t.ids.map((lotId) => ({ lotId, mode: 'person' })) }, admin('2026-06-20'));
+  const mo = passMotion(t, { title: 'Budget', category: 'budget' });
   const b = t.run('saveBudget', { fyStart, lines: [{ fund: 'admin', category: 'Insurance', amount }, { fund: 'maintenance', category: 'Fund', amount: '999.99' }] }, admin('2026-06-01')).id;
   t.run('approveBudget', { id: b, resolutionId: mo }, admin('2026-06-20'));
   return b;
@@ -75,37 +83,59 @@ test('levy run reconciles to the budget to the cent, with and without GST', () =
   }
 });
 
-test('fees cannot be raised or approved without a resolution', () => {
+test('fees cannot be raised or approved without a resolution of the right purpose', () => {
   const t = threeLotOc();
   const b = t.run('saveBudget', { fyStart: '2026-07-01', lines: [{ category: 'X', amount: '100' }] }).id;
-  assert.throws(() => t.run('approveBudget', { id: b }), /passed OC resolution/);
+  assert.throws(() => t.run('approveBudget', { id: b }), /needs an OC resolution/);
   assert.throws(() => t.run('raiseFees', { budgetId: b }), /approved budget/);
+  const repairs = passMotion(t, { title: 'Fix the fence', category: 'expenditure' });
+  assert.throws(() => t.run('approveBudget', { id: b, resolutionId: repairs }), /was not a resolution about/);
 });
 
-test('arrears ladder: fee notice → final notice (s 32) → VCAT (s 163)', () => {
+test('a resolution can only be used once', () => {
+  const t = threeLotOc();
+  const mo = passMotion(t, { title: 'Budget', category: 'budget' });
+  const b1 = t.run('saveBudget', { fyStart: '2026-07-01', lines: [{ category: 'X', amount: '100' }] }).id;
+  const b2 = t.run('saveBudget', { fyStart: '2027-07-01', lines: [{ category: 'X', amount: '100' }] }).id;
+  t.run('approveBudget', { id: b1, resolutionId: mo });
+  assert.throws(() => t.run('approveBudget', { id: b2, resolutionId: mo }), /already been used/);
+});
+
+test('arrears ladder needs a recorded fee notice: fee notice → final notice (s 32) → VCAT (s 163)', () => {
   const t = threeLotOc();
   const b = approvedBudget(t);
   t.run('raiseFees', { budgetId: b }, admin('2026-06-01'));
-  const o = t.get();
+  let o = t.get();
   const q1 = o.levies.find((l) => l.lotId === t.ids[2] && l.fund === 'admin' && l.period.index === 1);
   assert.equal(q1.issueDate, '2026-06-03');
   assert.equal(q1.dueDate, '2026-07-01');
   assert.equal(oc.levyStatus(o, q1, '2026-06-02').stage, 'scheduled');
-  assert.equal(oc.levyStatus(o, q1, '2026-06-20').stage, 'due');
-  assert.equal(oc.levyStatus(o, q1, '2026-07-01').stage, 'due');
-  const od = oc.levyStatus(o, q1, '2026-07-02');
+  // No fee notice recorded: overdue, but no final notice and no interest.
+  const noNotice = oc.levyStatus(o, q1, '2026-08-01');
+  assert.equal(noNotice.stage, 'overdue');
+  assert.equal(noNotice.finalNoticeAvailable, false);
+  assert.equal(noNotice.needsFeeNotice, true);
+  assert.throws(() => t.run('recordNotice', { type: 'final', levyIds: [q1.id] }, admin('2026-08-01')), /s 32/);
+  assert.ok(oc.buildObligations(o, '2026-06-10').some((x) => x.title.startsWith('Send') && x.title.includes('fee notice')));
+  // Fee notice given on 3 June.
+  assert.throws(() => t.run('recordNotice', { type: 'fee', levyIds: [q1.id], date: '2026-06-01' }, admin('2026-06-05')), /not due to be given/);
+  t.run('recordNotice', { type: 'fee', levyIds: [q1.id], date: '2026-06-03' }, admin('2026-06-05'));
+  o = t.get();
+  const lev1 = o.levies.find((l) => l.id === q1.id);
+  assert.equal(oc.levyStatus(o, lev1, '2026-06-20').stage, 'due');
+  const od = oc.levyStatus(o, lev1, '2026-07-02');
   assert.equal(od.stage, 'overdue');
-  assert.equal(od.finalNoticeAvailable, true); // 28 days after the notice date has passed
-  assert.throws(() => t.run('recordNotice', { type: 'final', levyIds: [q1.id] }, admin('2026-06-25')), /s 32/);
+  assert.equal(od.finalNoticeAvailable, true);
   t.run('recordNotice', { type: 'final', levyIds: [q1.id], date: '2026-07-05' }, admin('2026-07-05'));
   const lev = t.get().levies.find((l) => l.id === q1.id);
   assert.equal(oc.levyStatus(t.get(), lev, '2026-08-02').stage, 'final_notice');
   assert.equal(oc.levyStatus(t.get(), lev, '2026-08-03').stage, 'vcat_eligible');
-  const obligations = oc.buildObligations(t.get(), '2026-08-10');
-  assert.ok(obligations.some((x) => x.title.startsWith('VCAT recovery available')));
+  const vcat = oc.buildObligations(t.get(), '2026-08-10').find((x) => x.title.startsWith('VCAT recovery available'));
+  assert.ok(vcat);
+  assert.match(vcat.how, /ordinary resolution/); // s 18(2): claim ≤ 2× annual fees
 });
 
-test('payments mirror into the cash book and cannot exceed the amount owing', () => {
+test('payments mirror into the cash book, cannot exceed the amount owing, and not on voided fees', () => {
   const t = threeLotOc();
   const b = approvedBudget(t);
   t.run('raiseFees', { budgetId: b }, admin('2026-06-01'));
@@ -115,19 +145,29 @@ test('payments mirror into the cash book and cannot exceed the amount owing', ()
   assert.equal(oc.levyStatus(t.get(), t.get().levies[0], TODAY).stage, 'paid');
   assert.equal(t.get().transactions.filter((x) => x.levyId === lev.id).length, 1);
   assert.deepEqual(oc.checkInvariants(t.get()), []);
+  const other = t.get().levies[1];
+  t.run('voidLevy', { id: other.id, reason: 'duplicate' });
+  assert.throws(() => t.run('recordPayment', { levyId: other.id, amount: '1' }), /voided/);
 });
 
-test('penalty interest requires a resolution and is capped (s 29)', () => {
+test('penalty interest: general-meeting resolution about interest, capped (s 29); waivers recorded', () => {
   const t = threeLotOc();
   assert.throws(() => t.run('updateSettings', { penaltyInterest: { enabled: true, rate: 12 } }), /cannot exceed/);
-  assert.throws(() => t.run('updateSettings', { penaltyInterest: { enabled: true, rate: 10 } }), /resolution/);
+  assert.throws(() => t.run('updateSettings', { penaltyInterest: { enabled: true, rate: 10 } }), /needs an OC resolution/);
+  const ballot = t.run('createMotion', { via: 'ballot', title: 'Interest', category: 'interest', noticeDate: '2026-10-01', closingDate: '2026-10-20' }, admin('2026-10-01')).id;
+  t.ids.forEach((id) => t.run('castVote', { motionId: ballot, lotId: id, vote: 'for' }, { role: 'owner', lotId: id, actor: {}, today: '2026-10-05' }));
+  t.run('closeBallot', { motionId: ballot }, admin('2026-10-05'));
+  assert.throws(() => t.run('updateSettings', { penaltyInterest: { enabled: true, rate: 10, resolutionId: ballot } }), /general meeting/);
+  const mtg = passMotion(t, { title: 'Interest', category: 'interest', meetingDate: '2026-11-01' });
+  t.run('updateSettings', { penaltyInterest: { enabled: true, rate: 10, resolutionId: mtg } });
+  assert.equal(t.get().settings.penaltyInterest.enabled, true);
 });
 
 // ------------------------------------------------------------ voting
-test('3-lot thresholds: quorum 2, special resolution needs all 3 at a meeting', () => {
+test('3-lot thresholds: quorum 2, special resolution needs all 3 at a meeting; s 97 interim special', () => {
   const t = threeLotOc();
   const o = t.get();
-  assert.deepEqual(oc.thresholds(o), { quorumLots: 2, specialLots: 3, interimSpecialForLots: 2, interimSpecialMaxAgainst: 0, unanimousLots: 3 });
+  assert.deepEqual(oc.thresholds(o), { quorumLots: 2, specialLots: 3, interimSpecialForLots: 2, interimSpecialMaxAgainst: 0, unanimousLots: 3, specialMeansUnanimous: false });
   assert.equal(oc.quorum(o, [t.ids[0]]).met, false);
   assert.equal(oc.quorum(o, [t.ids[0], t.ids[1]]).met, true);
   const special = { type: 'special', via: 'meeting', votes: [{ lotId: t.ids[0], vote: 'for' }, { lotId: t.ids[1], vote: 'for' }, { lotId: t.ids[2], vote: 'against' }] };
@@ -136,22 +176,63 @@ test('3-lot thresholds: quorum 2, special resolution needs all 3 at a meeting', 
   const r = oc.tally(o, interim);
   assert.equal(r.result, 'interim_special');
   assert.equal(r.effectiveFrom, '2026-11-30');
-  // By ballot, special = 75% of entitlement: lots with 40+30 = 70% fail; 40+30+30 pass
-  assert.equal(oc.tally(o, { type: 'special', via: 'ballot', votes: special.votes.slice(0, 2) }).result, 'failed');
+  // By ballot, s 96(a) uses entitlement (70% fails) but s 97(1) also applies to ballots.
+  const b = oc.tally(o, { type: 'special', via: 'ballot', decidedAt: '2026-11-01', votes: special.votes.slice(0, 2) });
+  assert.equal(b.result, 'interim_special');
+  // s 97(1A): meeting with quorum and no votes against, even with 1 vote for.
+  const oneFor = oc.tally(o, { type: 'special', via: 'meeting', decidedAt: '2026-11-01', votes: [{ lotId: t.ids[0], vote: 'for' }, { lotId: t.ids[1], vote: 'abstain' }] }, { present: [t.ids[0], t.ids[1]] });
+  assert.equal(oneFor.result, 'interim_special');
+  assert.match(oneFor.rule, /97\(1A\)/);
+});
+
+test('s 97(5): a petition by owners with more than 25% of the votes stops an interim special resolution', () => {
+  const t = threeLotOc();
+  const mo = t.run('createMotion', { via: 'ballot', type: 'special', title: 'New pet rule', category: 'rules', noticeDate: '2026-10-01', closingDate: '2026-10-20' }, admin('2026-10-01')).id;
+  [0, 1].forEach((i) => t.run('castVote', { motionId: mo, lotId: t.ids[i], vote: 'for' }, { role: 'owner', lotId: t.ids[i], actor: {}, today: '2026-10-05' }));
+  t.run('closeBallot', { motionId: mo }, admin('2026-10-21'));
+  let m = t.get().motions[0];
+  assert.equal(m.status, 'interim_special');
+  assert.ok(oc.buildObligations(t.get(), '2026-10-22').some((x) => x.key === `isr-notice-${mo}`));
+  t.run('recordPetition', { motionId: mo, lotIds: [t.ids[2]], receivedAt: '2026-11-01' }, admin('2026-11-01'));
+  m = t.get().motions[0];
+  assert.equal(m.status, 'lapsed'); // 1 of 3 lots = 33% > 25%
+  assert.equal(oc.inForce(m, '2026-12-01'), false);
+});
+
+test('tier 5 (two lots): a special resolution means unanimous (s 7A(2))', () => {
+  const t = threeLotOc({ ents: [80, 20] });
+  const o = t.get();
+  assert.equal(oc.tierOf(o), 5);
+  assert.equal(oc.thresholds(o).specialLots, 2);
+  const r = oc.tally(o, { type: 'special', via: 'ballot', votes: [{ lotId: t.ids[0], vote: 'for' }] });
+  assert.equal(r.result, 'failed'); // 80% entitlement would pass s 96(a), but s 7A(2) requires both lots
+  assert.equal(oc.tally(o, { type: 'special', via: 'ballot', votes: t.ids.map((id) => ({ lotId: id, vote: 'for' })) }).result, 'passed');
+});
+
+test('s 89B: owners in arrears cannot vote on ordinary resolutions; payments count 4 business days before', () => {
+  const t = threeLotOc();
+  const b = approvedBudget(t);
+  t.run('raiseFees', { budgetId: b }, admin('2026-06-01'));
+  const lot3 = t.get().levies.filter((l) => l.lotId === t.ids[2] && l.period.index === 1);
+  // Vote on Monday 3 Aug 2026; payment on Wed 29 Jul is only 3 business days before.
+  for (const l of lot3) t.run('recordPayment', { levyId: l.id, amount: (l.amountCents / 100).toFixed(2), date: '2026-07-29' }, admin('2026-07-29'));
+  assert.equal(oc.inArrearsForVote(t.get(), t.ids[2], '2026-08-03'), true);
+  assert.equal(oc.inArrearsForVote(t.get(), t.ids[2], '2026-08-04'), false);
 });
 
 test('quorum can be met on entitlement when lots are not (s 77)', () => {
   const t = threeLotOc({ ents: [60, 20, 20] });
-  // 1 of 3 lots = 33% of lots but 60% of entitlement
   const q = oc.quorum(t.get(), [t.ids[0]]);
   assert.equal(q.met, true);
   assert.equal(q.basis, 'entitlement');
 });
 
-test('ordinary resolution without quorum is interim for 29 days (s 78)', () => {
+test('ordinary resolution without quorum is interim for 29 days (s 78) and can be challenged', () => {
   const t = threeLotOc({ ents: [30, 30, 40] });
   const mtg = t.run('createMeeting', { type: 'SGM', date: '2026-12-20' }).id;
-  const mo = t.run('createMotion', { meetingId: mtg, type: 'ordinary', title: 'Paint fence' }).id;
+  const mo = t.run('createMotion', { meetingId: mtg, type: 'ordinary', title: 'Paint fence', category: 'expenditure' }).id;
+  t.run('sendMeetingNotice', { id: mtg, date: '2026-11-26' });
+  assert.throws(() => t.run('castVote', { motionId: mo, lotId: t.ids[0], vote: 'for' }, admin('2026-12-01')), /at or after the meeting/);
   t.run('castVote', { motionId: mo, lotId: t.ids[0], vote: 'for' }, admin('2026-12-20'));
   t.run('recordMeetingHeld', { id: mtg, attendance: [{ lotId: t.ids[0], mode: 'person' }] }, admin('2026-12-20'));
   const m = t.get().motions.find((x) => x.id === mo);
@@ -159,32 +240,142 @@ test('ordinary resolution without quorum is interim for 29 days (s 78)', () => {
   assert.equal(m.effectiveFrom, '2027-01-18');
   assert.equal(oc.inForce(m, '2027-01-17'), false);
   assert.equal(oc.inForce(m, '2027-01-18'), true);
+  t.run('recordInterimChallenge', { motionId: mo, noticeAt: '2027-01-05' }, admin('2027-01-05'));
+  assert.equal(oc.inForce(t.get().motions.find((x) => x.id === mo), '2027-02-01'), false);
 });
 
-test('ballot needs a quorum of returns (s 86) and 14 days notice (s 85)', () => {
+test('meetings cannot be recorded as held without notice, early, or in the future', () => {
+  const t = threeLotOc();
+  const m = t.run('createMeeting', { type: 'AGM', date: '2026-12-17' }).id;
+  t.run('saveBudget', { fyStart: '2026-07-01', lines: [{ category: 'X', amount: '100' }] });
+  assert.throws(() => t.run('recordMeetingHeld', { id: m, attendance: [] }), /notice as sent/);
+  t.run('sendMeetingNotice', { id: m, date: TODAY });
+  assert.throws(() => t.run('recordMeetingHeld', { id: m, attendance: [] }), /before the day it happens/);
+  assert.throws(() => t.run('recordMeetingHeld', { id: m, heldDate: TODAY, attendance: [] }), /at least 14 days after the notice/);
+  t.run('recordMeetingHeld', { id: m, heldDate: '2026-12-18', attendance: t.ids.map((lotId) => ({ lotId, mode: 'person' })) }, admin('2026-12-18'));
+  assert.equal(t.get().meetings[0].date, '2026-12-18'); // the date it was actually held
+});
+
+test('ballot: 14 days notice (s 85), quorum of returns (s 86), no early close, blanks rejected', () => {
   const t = threeLotOc();
   assert.throws(() => t.run('createMotion', { via: 'ballot', title: 'X', noticeDate: '2026-11-26', closingDate: '2026-12-01' }), /14 days/);
+  assert.throws(() => t.run('createMotion', { via: 'ballot', title: 'Spend $____ on ____' }), /Fill in the blanks/);
   const mo = t.run('createMotion', { via: 'ballot', title: 'X', noticeDate: '2026-11-26' }).id;
-  t.run('castVote', { motionId: mo, lotId: t.ids[0], vote: 'for' });
-  t.run('closeBallot', { motionId: mo }, admin('2026-12-10'));
+  t.run('castVote', { motionId: mo, lotId: t.ids[0], vote: 'for' }, { role: 'owner', lotId: t.ids[0], actor: {}, today: TODAY });
+  assert.throws(() => t.run('closeBallot', { motionId: mo, force: true }, admin('2026-12-01')), /counted early/);
+  t.run('closeBallot', { motionId: mo }, admin('2026-12-11'));
   assert.equal(t.get().motions[0].status, 'failed');
 });
 
-test('owners can vote only for their own lot; admin-only actions are guarded', () => {
+test('admins cannot cast ballot votes for other lots without evidence or a ballot proxy', () => {
   const t = threeLotOc();
   const mo = t.run('createMotion', { via: 'ballot', title: 'X' }).id;
-  const ownerCtx = { actor: { email: 'o@x' }, role: 'owner', lotId: t.ids[1], today: TODAY };
+  assert.throws(() => t.run('castVote', { motionId: mo, lotId: t.ids[2], vote: 'against' }), /needs evidence/);
+  t.run('castVote', { motionId: mo, lotId: t.ids[2], vote: 'against', evidence: 'Signed ballot paper received 27 Nov' });
+  assert.equal(t.get().motions[0].votes[0].evidence, 'Signed ballot paper received 27 Nov');
+});
+
+test('owners can vote only for their own lot; admin-only actions are guarded; owners act as their own lot', () => {
+  const t = threeLotOc();
+  const mo = t.run('createMotion', { via: 'ballot', title: 'X' }).id;
+  const ownerCtx = { actor: { userId: 'u2' }, role: 'owner', lotId: t.ids[1], today: TODAY };
   assert.throws(() => t.run('castVote', { motionId: mo, lotId: t.ids[0], vote: 'for' }, ownerCtx), /own lot/);
   t.run('castVote', { motionId: mo, lotId: t.ids[1], vote: 'for' }, ownerCtx);
   assert.throws(() => t.run('addTransaction', { type: 'expense', date: TODAY, amount: '5', approval: 'x' }, ownerCtx), /administrators/);
+  assert.throws(() => t.run('addTask', { title: 'x' }, ownerCtx), /administrators/);
+  t.run('raiseDispute', { subject: 'Noise', raisedByLotId: t.ids[0], againstLotId: t.ids[2] }, ownerCtx);
+  assert.equal(t.get().disputes[0].raisedByLotId, t.ids[1]); // forced to the owner's own lot
+  t.run('reportMaintenance', { title: 'Leak', lotId: t.ids[0] }, ownerCtx);
+  assert.equal(t.get().maintenance[0].reportedLotId, t.ids[1]);
+  assert.throws(() => oc.applyCommand(t.get(), { type: 'constructor' }, admin()), /Unknown action/);
+  assert.throws(() => oc.applyCommand(t.get(), { type: '__proto__' }, admin()), /Unknown action/);
+});
+
+test('proxy register: individual only, effective from the next meeting, one lot per proxy holder (s 89C, s 89D)', () => {
+  const t = threeLotOc();
+  assert.throws(() => t.run('registerProxy', { lotId: t.ids[2], proxyName: 'Eastside Property Management', formConfirmed: true }), /individual/);
+  const p3 = t.run('registerProxy', { lotId: t.ids[2], proxyName: 'Mia Chen', givenAt: '2026-11-20', deliveredAt: '2026-11-26', formConfirmed: true }).id;
+  const p2 = t.run('registerProxy', { lotId: t.ids[1], proxyName: 'Mia Chen', givenAt: '2026-11-20', deliveredAt: '2026-11-26', formConfirmed: true }).id;
+  const px = t.get().proxies.find((x) => x.id === p3);
+  assert.equal(px.expiresAt, '2027-11-20');
+  assert.equal(oc.proxyValidAt(px, '2026-11-26'), false); // delivered that day: not effective until the next meeting
+  assert.equal(oc.proxyValidAt(px, '2026-12-20'), true);
+  assert.equal(oc.proxyValidAt(px, '2027-11-21'), false);
+  const m = t.run('createMeeting', { type: 'SGM', date: '2026-12-20' }).id;
+  t.run('sendMeetingNotice', { id: m, date: TODAY });
+  assert.throws(() => t.run('recordMeetingHeld', { id: m, attendance: [{ lotId: t.ids[0], mode: 'person' }, { lotId: t.ids[1], mode: 'proxy', proxyId: p2 }, { lotId: t.ids[2], mode: 'proxy', proxyId: p3 }] }, admin('2026-12-20')), /s 89D/);
 });
 
 // ------------------------------------------------------------ guards
-test('expenses need an approval record; duplicate invoices are rejected', () => {
+test('expenses need an approval record; duplicate invoices and negative GST are rejected', () => {
   const t = threeLotOc();
   assert.throws(() => t.run('addTransaction', { type: 'expense', date: TODAY, amount: '50', payee: 'A', invoiceNo: '1' }), /approved/);
+  assert.throws(() => t.run('addTransaction', { type: 'expense', date: TODAY, amount: '50', gst: '-5', payee: 'A', approval: 'x' }), /GST/);
   t.run('addTransaction', { type: 'expense', date: TODAY, amount: '50', payee: 'A', invoiceNo: '1', approval: 'Committee 1/11' });
   assert.throws(() => t.run('addTransaction', { type: 'expense', date: TODAY, amount: '50', payee: 'A', invoiceNo: '1', approval: 'x' }), /already recorded/);
+  assert.equal(oc.toCents('1.005'), 101);
+});
+
+test('special levy: s 24(4) special resolution above twice the annual fees; s 24(2A) benefit basis', () => {
+  const t = threeLotOc();
+  approvedBudget(t, '1000'); // annual fees $1,999.99
+  const ord = passMotion(t, { title: 'Reseal driveway', category: 'levy', meetingDate: '2026-08-01' });
+  assert.throws(() => t.run('raiseSpecialLevy', { amount: '5000', purpose: 'Reseal', dueDate: '2027-01-15', resolutionId: ord }), /special resolution/);
+  t.run('raiseSpecialLevy', { amount: '3000', purpose: 'Reseal', dueDate: '2027-01-15', resolutionId: ord });
+  const sp = passMotion(t, { title: 'Garage door for Lot 3', category: 'levy', type: 'special', meetingDate: '2026-09-01' });
+  t.run('raiseSpecialLevy', { amount: '6000', purpose: 'Garage door', dueDate: '2027-01-15', resolutionId: sp, basis: 'benefit', benefitReason: 'Only lot 3 uses it', shares: { [t.ids[2]]: 1 } });
+  const levies = t.get().levies.filter((l) => l.description === 'Special levy — Garage door');
+  assert.equal(levies.length, 1);
+  assert.equal(levies[0].lotId, t.ids[2]);
+  assert.equal(levies[0].amountCents, 600000);
+});
+
+test('documents: no client-supplied ids; only http(s) links; certificate issued once', () => {
+  const t = threeLotOc();
+  assert.throws(() => t.run('addDocument', { title: 'x', url: 'javascript:alert(1)' }), /https/);
+  t.run('addDocument', { id: 'doc_fixed', title: 'a' });
+  assert.notEqual(t.get().documents[0].id, 'doc_fixed');
+  const c = t.run('addCertificateRequest', { lotId: t.ids[0], applicant: 'Conv', feePaidAt: '2026-11-20' }).id;
+  t.run('updateCertificate', { id: c, issue: true });
+  assert.throws(() => t.run('updateCertificate', { id: c, issue: true }), /already issued/);
+  assert.equal(t.get().transactions.filter((x) => x.certificateId === c).length, 1);
+  assert.throws(() => t.run('completeObligation', { key: '__proto__', note: 'x' }), /Invalid/);
+});
+
+test('invites grant access only through a single-use token; audit has no email addresses', () => {
+  const t = threeLotOc();
+  const r = t.run('setMember', { email: 'raj@example.com', role: 'admin', lotId: t.ids[2] });
+  assert.match(r.inviteToken, /^[0-9a-f]{48}$/);
+  assert.doesNotMatch(JSON.stringify(t.get().audit), /raj@example\.com/);
+  const m = t.get().members.find((x) => x.id === r.memberId);
+  assert.equal(m.userId, null);
+});
+
+test('insurance requirements follow s 59–63 and s 7A', () => {
+  const t = threeLotOc();
+  let req = oc.insuranceRequirements(t.get());
+  assert.equal(req.building, true);
+  assert.equal(req.publicLiability, true);
+  t.run('updateProfile', { hasCommonPropertyBuildings: false });
+  req = oc.insuranceRequirements(t.get());
+  assert.equal(req.building, false);
+  assert.equal(req.publicLiability, true); // common property still needs PL (s 60)
+  t.run('updateProfile', { multiLevel: true });
+  assert.equal(oc.insuranceRequirements(t.get()).building, true); // s 61
+  const two = threeLotOc({ ents: [50, 50] });
+  assert.equal(oc.insuranceRequirements(two.get()).publicLiability, false);
+});
+
+test('statements start at a mid-year opening balance and reconcile to the cash book', () => {
+  const t = threeLotOc();
+  t.run('addTransaction', { type: 'expense', date: '2026-08-01', amount: '500', approval: 'x' });
+  t.run('updateSettings', { openingBalance: { date: '2026-09-01', admin: '1000' } });
+  t.run('addTransaction', { type: 'expense', date: '2026-10-01', amount: '100', approval: 'x' });
+  const fs = oc.financialStatement(t.get(), '2026-11-01');
+  assert.equal(fs.funds[0].openingCents, 100000);
+  assert.equal(fs.funds[0].closingCents, 90000);
+  assert.equal(oc.fundBalances(t.get(), fs.fy.end).admin, 90000);
+  assert.ok(fs.reconciles);
 });
 
 test('certificate fee cannot exceed the statutory cap; due 10 business days after payment', () => {
@@ -192,17 +383,20 @@ test('certificate fee cannot exceed the statutory cap; due 10 business days afte
   assert.throws(() => t.run('addCertificateRequest', { lotId: t.ids[0], applicant: 'Conv', turnaround: 'standard', fee: '200' }), /statutory maximum/);
   t.run('addCertificateRequest', { lotId: t.ids[0], applicant: 'Conv', turnaround: 'standard', feePaidAt: '2026-11-27' });
   const c = t.get().certificates[0];
-  assert.equal(c.feeCents, oc.feeCapCents(9.64, 17.27)); // $166.48
-  assert.equal(c.feeCents, 16648);
+  assert.equal(c.feeCents, 16648); // 9.64 fee units at $17.27
   const ob = oc.buildObligations(t.get(), TODAY).find((x) => x.key === `cert-${c.id}`);
   assert.equal(ob.due, '2026-12-11');
+  t.run('addCertificateRequest', { lotId: t.ids[0], applicant: 'Conv', additional: true });
+  assert.equal(t.get().certificates[1].feeCents, oc.feeCapCents(5.30, 17.27));
 });
 
-test('AGM notice must be at least 14 days before the meeting (s 72)', () => {
+test('AGM notice: at least 14 days before (s 72) and must include a proposed budget', () => {
   const t = threeLotOc();
   const m = t.run('createMeeting', { type: 'AGM', date: '2026-12-05' }).id;
   assert.throws(() => t.run('sendMeetingNotice', { id: m, date: '2026-11-26' }), /at least 14 days/);
   t.run('updateMeeting', { id: m, date: '2026-12-10' });
+  assert.throws(() => t.run('sendMeetingNotice', { id: m, date: '2026-11-26' }), /proposed annual budget/);
+  t.run('saveBudget', { fyStart: '2026-07-01', lines: [{ category: 'X', amount: '100' }] });
   t.run('sendMeetingNotice', { id: m, date: '2026-11-26' });
   const agenda = t.get().meetings[0].agenda.map((a) => a.title).join('\n');
   assert.match(agenda, /financial statements/);
@@ -212,6 +406,7 @@ test('AGM notice must be at least 14 days before the meeting (s 72)', () => {
 
 test('special resolutions must be in the notice (s 72(2)(c))', () => {
   const t = threeLotOc();
+  t.run('saveBudget', { fyStart: '2026-07-01', lines: [{ category: 'X', amount: '100' }] });
   const m = t.run('createMeeting', { type: 'AGM', date: '2026-12-20' }).id;
   t.run('sendMeetingNotice', { id: m, date: '2026-11-26' });
   assert.throws(() => t.run('createMotion', { meetingId: m, type: 'special', title: 'New rules' }), /must be in the meeting notice/);

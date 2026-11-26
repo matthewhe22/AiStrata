@@ -11,6 +11,7 @@ import * as get from '../website/functions/api/oc/get.js';
 import * as action from '../website/functions/api/oc/action.js';
 import * as file from '../website/functions/api/oc/file.js';
 import * as assistant from '../website/functions/api/oc/assistant.js';
+import * as join from '../website/functions/api/oc/join.js';
 
 class KV {
   constructor() { this.m = new Map(); }
@@ -43,7 +44,7 @@ const lots = [
   { number: '3', entitlement: 30, liability: 30, owners: [{ name: 'Cat', email: 'cat@x.com', phone: '0422', postalAddress: '3 St' }] },
 ];
 
-test('OC API: create, invite, permissions, concurrency, files, assistant', async () => {
+test('OC API: create, invite links, permissions, privacy, concurrency, files, assistant', async () => {
   const ann = await newUser('ann@x.com');
   assert.equal((await call(list, 'GET', '/api/oc/list')).status, 401);
 
@@ -54,66 +55,88 @@ test('OC API: create, invite, permissions, concurrency, files, assistant', async
   assert.equal(created.status, 200, JSON.stringify(created.body));
   const ocId = created.body.oc.id;
   assert.equal(created.body.oc.lots.length, 3);
+  assert.equal((await call(list, 'GET', '/api/oc/list', { cookie: ann })).body.ocs[0].role, 'admin');
 
-  const l = await call(list, 'GET', '/api/oc/list', { cookie: ann });
-  assert.equal(l.body.ocs.length, 1);
-  assert.equal(l.body.ocs[0].role, 'admin');
+  // Version is mandatory.
+  const noVersion = await call(action, 'POST', '/api/oc/action', { cookie: ann, body: { ocId, type: 'addTask', payload: { title: 'x' } } });
+  assert.equal(noVersion.status, 400);
 
-  // Invite Bob before he has an account; he claims it on first list.
+  // Invite Bob as owner of Lot 2: an invite LINK, not an email match.
   let v = created.body.oc.version;
   const lot2 = created.body.oc.lots.find((x) => x.number === '2').id;
   const inv = await call(action, 'POST', '/api/oc/action', { cookie: ann, body: { ocId, version: v, type: 'setMember', payload: { email: 'bob@x.com', role: 'owner', lotId: lot2 } } });
   assert.equal(inv.status, 200, JSON.stringify(inv.body));
-  v = inv.body.oc.version;
+  const token = inv.body.result.inviteToken;
+  assert.match(token, /^[0-9a-f]{48}$/);
+  assert.doesNotMatch(JSON.stringify(inv.body.oc), new RegExp(token)); // token never stored in a view
+  assert.doesNotMatch(JSON.stringify(inv.body.oc.audit), /bob@x\.com/);
 
-  const bob = await newUser('bob@x.com');
-  const bl = await call(list, 'GET', '/api/oc/list', { cookie: bob });
-  assert.equal(bl.body.ocs.length, 1);
-  assert.equal(bl.body.ocs[0].role, 'owner');
+  // Signing up with the invited email does NOT grant access (the P0 takeover).
+  const squatter = await newUser('bob@x.com');
+  assert.equal((await call(list, 'GET', '/api/oc/list', { cookie: squatter })).body.ocs.length, 0);
+  assert.equal((await call(get, 'GET', `/api/oc/get?id=${ocId}`, { cookie: squatter })).status, 404);
+  // Wrong token fails; the real token works once.
+  assert.equal((await call(join, 'POST', '/api/oc/join', { cookie: squatter, body: { ocId, token: 'a'.repeat(48) } })).status, 404);
+  const joined = await call(join, 'POST', '/api/oc/join', { cookie: squatter, body: { ocId, token } });
+  assert.equal(joined.status, 200, JSON.stringify(joined.body));
+  assert.equal(joined.body.role, 'owner');
+  const bob = squatter;
+  const eve = await newUser('eve@x.com');
+  assert.equal((await call(join, 'POST', '/api/oc/join', { cookie: eve, body: { ocId, token } })).status, 404); // single use
 
-  // Owner view hides other owners' contact details (admins see them).
+  // Owner view: allowlisted fields only.
   const bg = await call(get, 'GET', `/api/oc/get?id=${ocId}`, { cookie: bob });
   assert.equal(bg.status, 200);
-  const annLot = bg.body.oc.lots.find((x) => x.number === '1');
-  assert.equal(annLot.owners[0].email, undefined);
-  assert.equal(annLot.owners[0].name, 'Ann');
-  assert.equal(bg.body.oc.lots.find((x) => x.number === '2').owners[0].email, 'bob@x.com');
+  const view = JSON.stringify(bg.body.oc);
+  assert.doesNotMatch(view, /ann@x\.com|cat@x\.com|0400|0422/);
+  assert.match(view, /bob@x\.com/); // own lot details visible
+  assert.equal(bg.body.oc.lots.find((x) => x.number === '1').owners[0].name, 'Ann');
+  assert.equal(bg.body.oc.lots.find((x) => x.number === '1').owners[0].hasEmail, true);
   v = bg.body.oc.version;
 
-  // Owners cannot run admin commands.
-  const forbidden = await call(action, 'POST', '/api/oc/action', { cookie: bob, body: { ocId, version: v, type: 'updateProfile', payload: { name: 'Hacked' } } });
-  assert.equal(forbidden.status, 403);
+  // Owners cannot run admin commands, and act only as their own lot.
+  assert.equal((await call(action, 'POST', '/api/oc/action', { cookie: bob, body: { ocId, version: v, type: 'updateProfile', payload: { name: 'Hacked' } } })).status, 403);
+  assert.equal((await call(action, 'POST', '/api/oc/action', { cookie: bob, body: { ocId, version: v, type: 'addTask', payload: { title: 'x' } } })).status, 403);
+  const lot1 = bg.body.oc.lots.find((x) => x.number === '1').id;
+  const lot3 = bg.body.oc.lots.find((x) => x.number === '3').id;
+  const dsp = await call(action, 'POST', '/api/oc/action', { cookie: bob, body: { ocId, version: v, type: 'raiseDispute', payload: { subject: 'Dog barking', raisedByLotId: lot1, againstLotId: lot3 } } });
+  assert.equal(dsp.status, 200, JSON.stringify(dsp.body));
+  assert.equal(dsp.body.oc.disputes[0].raisedByLotId, lot2);
+  v = dsp.body.oc.version;
 
-  // Owners can report repairs.
-  const rep = await call(action, 'POST', '/api/oc/action', { cookie: bob, body: { ocId, version: v, type: 'reportMaintenance', payload: { title: 'Gate latch broken' } } });
-  assert.equal(rep.status, 200, JSON.stringify(rep.body));
+  // The complaint is visible to the parties and admins only — and not in other owners' activity log.
+  const cat = await newUser('cat@x.com');
+  const annView = await call(get, 'GET', `/api/oc/get?id=${ocId}`, { cookie: ann });
+  const inv3 = await call(action, 'POST', '/api/oc/action', { cookie: ann, body: { ocId, version: annView.body.oc.version, type: 'setMember', payload: { label: 'Cat', role: 'owner', lotId: lot1 } } });
+  await call(join, 'POST', '/api/oc/join', { cookie: cat, body: { ocId, token: inv3.body.result.inviteToken } });
+  const catView = (await call(get, 'GET', `/api/oc/get?id=${ocId}`, { cookie: cat })).body.oc;
+  assert.equal(catView.disputes.length, 0);
+  assert.doesNotMatch(JSON.stringify(catView.audit), /Dog barking|complaint/i);
+  v = catView.version;
 
   // Stale version → 409 with the latest document.
-  const stale = await call(action, 'POST', '/api/oc/action', { cookie: ann, body: { ocId, version: v, type: 'addTask', payload: { title: 'x' } } });
+  const stale = await call(action, 'POST', '/api/oc/action', { cookie: ann, body: { ocId, version: v - 1, type: 'addTask', payload: { title: 'x' } } });
   assert.equal(stale.status, 409);
-  assert.equal(stale.body.oc.maintenance.length, 1);
 
   // Validation errors are 400 with a readable message.
-  const bad = await call(action, 'POST', '/api/oc/action', { cookie: ann, body: { ocId, version: stale.body.oc.version, type: 'addTransaction', payload: { type: 'expense', date: '2026-11-01', amount: '10' } } });
+  const bad = await call(action, 'POST', '/api/oc/action', { cookie: ann, body: { ocId, version: v, type: 'addDocument', payload: { title: 'x', url: 'javascript:alert(1)' } } });
   assert.equal(bad.status, 400);
-  assert.match(bad.body.error, /approved/);
+  assert.match(bad.body.error, /https/);
 
   // A stranger cannot see the OC.
-  const eve = await newUser('eve@x.com');
   assert.equal((await call(get, 'GET', `/api/oc/get?id=${ocId}`, { cookie: eve })).status, 404);
 
-  // Files: admin upload, member download, owners cannot upload.
+  // Files: admin upload, member download, owners cannot upload, bad base64 rejected.
   const data = Buffer.from('%PDF-1.4 test').toString('base64');
   const up = await call(file, 'POST', '/api/oc/file', { cookie: ann, body: { ocId, name: 'cert.pdf', mime: 'application/pdf', data } });
   assert.equal(up.status, 200);
-  const upBob = await call(file, 'POST', '/api/oc/file', { cookie: bob, body: { ocId, name: 'x.pdf', mime: 'application/pdf', data } });
-  assert.equal(upBob.status, 403);
+  assert.equal((await call(file, 'POST', '/api/oc/file', { cookie: bob, body: { ocId, name: 'x.pdf', mime: 'application/pdf', data } })).status, 403);
+  assert.equal((await call(file, 'POST', '/api/oc/file', { cookie: ann, body: { ocId, name: 'x.pdf', mime: 'application/pdf', data: 'not base64!!' } })).status, 400);
   const req = new Request(`${BASE}/api/oc/file?ocId=${ocId}&id=${up.body.fileId}`, { headers: { cookie: bob } });
   const dl = await file.onRequestGet({ request: req, env });
   assert.equal(dl.status, 200);
   assert.equal(Buffer.from(await dl.arrayBuffer()).toString(), '%PDF-1.4 test');
-  const html = await call(file, 'POST', '/api/oc/file', { cookie: ann, body: { ocId, name: 'x.html', mime: 'text/html', data } });
-  assert.equal(html.status, 400);
+  assert.equal((await call(file, 'POST', '/api/oc/file', { cookie: ann, body: { ocId, name: 'x.html', mime: 'text/html', data } })).status, 400);
 
   // Assistant falls back to the rules engine without an API key.
   const a = await call(assistant, 'POST', '/api/oc/assistant', { cookie: bob, body: { ocId, question: 'What is our quorum?' } });
@@ -123,13 +146,15 @@ test('OC API: create, invite, permissions, concurrency, files, assistant', async
 
   // Removing a member revokes access.
   const cur = await call(get, 'GET', `/api/oc/get?id=${ocId}`, { cookie: ann });
-  const rm = await call(action, 'POST', '/api/oc/action', { cookie: ann, body: { ocId, version: cur.body.oc.version, type: 'removeMember', payload: { email: 'bob@x.com' } } });
+  const bobMember = cur.body.oc.members.find((m) => m.lotId === lot2);
+  const rm = await call(action, 'POST', '/api/oc/action', { cookie: ann, body: { ocId, version: cur.body.oc.version, type: 'removeMember', payload: { memberId: bobMember.id } } });
   assert.equal(rm.status, 200, JSON.stringify(rm.body));
   assert.equal((await call(get, 'GET', `/api/oc/get?id=${ocId}`, { cookie: bob })).status, 404);
   assert.equal((await call(list, 'GET', '/api/oc/list', { cookie: bob })).body.ocs.length, 0);
 
   // The last admin cannot be removed.
-  const last = await call(action, 'POST', '/api/oc/action', { cookie: ann, body: { ocId, version: rm.body.oc.version, type: 'removeMember', payload: { email: 'ann@x.com' } } });
+  const annMember = rm.body.oc.members.find((m) => m.you);
+  const last = await call(action, 'POST', '/api/oc/action', { cookie: ann, body: { ocId, version: rm.body.oc.version, type: 'removeMember', payload: { memberId: annMember.id } } });
   assert.equal(last.status, 400);
 });
 

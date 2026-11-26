@@ -5,7 +5,7 @@
 
 import { applyCommand, buildDemoOc, answerOffline, todayIso } from '../../oc-core/src/index.js';
 
-const DEMO_KEY = 'aistrata.demo.oc.v1';
+const DEMO_KEY = 'aistrata.demo.oc.v2';
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {
@@ -31,6 +31,7 @@ export const live = {
   list: () => api('/api/oc/list'),
   get: (id) => api(`/api/oc/get?id=${encodeURIComponent(id)}`),
   create: (body) => api('/api/oc/create', { method: 'POST', body }),
+  join: (ocId, token) => api('/api/oc/join', { method: 'POST', body: { ocId, token } }),
   async run(oc, type, payload) {
     try {
       return await api('/api/oc/action', { method: 'POST', body: { ocId: oc.id, version: oc.version, type, payload } });
@@ -77,19 +78,22 @@ export const demo = {
   },
   async get() {
     const oc = loadDemo();
-    return { oc, role: 'admin', lotId: oc.lots[1]?.id || null, email: 'you@demo' };
+    return { oc, role: 'admin', lotId: oc.lots[1]?.id || null, email: 'you@demo', userId: 'demo-user-2' };
   },
   async create() {
     throw new Error('Sign in to create your own owners corporation — the demo is read/write but stays in this browser only.');
   },
   async run(oc, type, payload) {
-    const { oc: next, result } = applyCommand(oc, { type, payload }, { actor: { email: 'you@demo' }, role: 'admin', lotId: oc.lots[1]?.id });
+    const { oc: next, result } = applyCommand(oc, { type, payload }, { actor: { userId: 'demo-user-2' }, role: 'admin', lotId: oc.lots[1]?.id });
     saveDemo(next);
     return { oc: next, result };
   },
   async ask(oc, question) {
     await new Promise((r) => setTimeout(r, 350));
     return answerOffline(oc, question, todayIso());
+  },
+  async join() {
+    throw new Error('Invitations work in the live portal only.');
   },
   async upload() {
     throw new Error('File uploads are disabled in the demo. Sign in to store documents.');

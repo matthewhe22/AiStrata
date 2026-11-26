@@ -3,28 +3,44 @@
 // Keys (same SF_KV namespace as accounts, prefixed):
 //   oc:<ocId>              the OC document (JSON, versioned)
 //   userocs:<userId>       [ocId]   — OCs a signed-in user belongs to
-//   ocinvite:<email>       [ocId]   — pending invitations, claimed on next sign-in
 //   ocfile:<ocId>:<fileId> { name, mime, size, data (base64) }
+//   rl:<bucket>            soft rate-limit counters
 //
-// KV has no transactions. Each OC write checks the version the client last
-// saw (optimistic concurrency) and re-reads after writing ("every write is
-// read back"). For a 2–9 lot OC with a handful of editors this is ample.
+// Access is bound to the signed-in *user id*. An email address never grants
+// access by itself (sign-up does not verify email ownership): a person joins
+// an OC only by accepting a single-use invite link issued by an administrator.
+//
+// KV is eventually consistent and has no compare-and-set. Writes check the
+// version the client last saw (required) and the version stored immediately
+// before writing; this narrows but cannot close the race between two writers
+// in different locations. See docs/SELF_MANAGED_OC_PORTAL.md — moving each OC
+// behind a Durable Object is the planned fix.
 
+import { timingSafeEqual } from 'node:crypto';
 import { requireUser, json } from './auth.js';
-import { applyCommand, emptyOc, OcError, todayIso } from '../../../../oc-core/src/index.js';
+import { applyCommand, emptyOc, normalizeOc, OcError, todayIso, lotLabel } from '../../../../oc-core/src/index.js';
 
 const K_OC = 'oc:';
 const K_USEROCS = 'userocs:';
-const K_INVITE = 'ocinvite:';
 const K_FILE = 'ocfile:';
+export const MAX_DOC_BYTES = 4 * 1024 * 1024;
 
 function kv(env) {
   if (!env || !env.SF_KV) throw new Error('KV binding SF_KV is missing');
   return env.SF_KV;
 }
 
-export const getOc = (env, id) => kv(env).get(K_OC + id, 'json');
-export const putOc = (env, oc) => kv(env).put(K_OC + oc.id, JSON.stringify(oc));
+export const getOc = async (env, id) => {
+  if (typeof id !== 'string' || !/^[\w-]{3,64}$/.test(id)) return null;
+  const oc = await kv(env).get(K_OC + id, 'json');
+  return oc ? normalizeOc(oc) : null;
+};
+
+export async function putOc(env, oc) {
+  const body = JSON.stringify(oc);
+  if (body.length > MAX_DOC_BYTES) throw new OcError('This owners corporation has too much data to save. Remove old documents or contact support.', 'too_large', 413);
+  await kv(env).put(K_OC + oc.id, body);
+}
 
 async function getList(env, key) {
   return (await kv(env).get(key, 'json')) || [];
@@ -33,7 +49,7 @@ async function addToList(env, key, value) {
   const list = await getList(env, key);
   if (!list.includes(value)) {
     list.push(value);
-    await kv(env).put(key, JSON.stringify(list));
+    await kv(env).put(key, JSON.stringify(list.slice(-200)));
   }
 }
 async function removeFromList(env, key, value) {
@@ -50,56 +66,107 @@ export function errorResponse(err) {
   return json({ error: 'Something went wrong. Please try again.' }, 500);
 }
 
-/** Resolve the signed-in user's membership of an OC. Returns { user, oc, member } or a Response. */
+/**
+ * Soft rate limit (per bucket per window). KV counters are approximate and a
+ * failed counter write never blocks the request — this is abuse damping, not
+ * an exact quota.
+ */
+export async function rateLimit(env, bucket, max, windowSeconds) {
+  const slot = Math.floor(Date.now() / 1000 / windowSeconds);
+  const key = `rl:${bucket}:${slot}`;
+  let n = 0;
+  try { n = Number(await kv(env).get(key)) || 0; } catch { return null; }
+  if (n >= max) return json({ error: 'Too many requests — please wait a little and try again.', code: 'rate_limited' }, 429, { 'Retry-After': String(windowSeconds) });
+  try { await kv(env).put(key, String(n + 1), { expirationTtl: Math.max(60, windowSeconds * 2) }); } catch { /* ignore */ }
+  return null;
+}
+
+/** Resolve the signed-in user's membership of an OC (by user id only). */
 export async function requireMember(request, env, ocId, { adminOnly = false } = {}) {
   const user = await requireUser(request, env);
   if (!user) return { response: json({ error: 'Not signed in' }, 401) };
   if (!ocId) return { response: json({ error: 'ocId is required' }, 400) };
   const oc = await getOc(env, ocId);
-  const member = oc && oc.members.find((m) => m.userId === user.id || m.email === user.email);
+  const member = oc && oc.members.find((m) => m.userId && m.userId === user.id);
   if (!oc || !member) return { response: json({ error: 'Owners corporation not found' }, 404) };
   if (adminOnly && member.role !== 'admin') return { response: json({ error: 'Administrators only' }, 403) };
   return { user, oc, member };
 }
 
-/** What a member may see. OC records are open to lot owners (s 146), but other
- *  owners' phone numbers and emails are only shown to administrators. */
-export function viewFor(oc, member) {
-  if (member.role === 'admin') return oc;
-  const v = JSON.parse(JSON.stringify(oc));
-  for (const lot of v.lots) {
-    if (lot.id === member.lotId) continue;
-    lot.owners = lot.owners.map((o) => ({ name: o.name, postalAddress: o.postalAddress }));
-    if (lot.agent) lot.agent = { name: lot.agent.name };
-  }
-  v.members = v.members.map((m) => ({ email: m.email === member.email ? m.email : '', role: m.role, lotId: m.lotId, joined: Boolean(m.joinedAt) }));
-  v.profile.bank = { ...v.profile.bank }; // bank details are on every fee notice anyway
-  return v;
+const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o && o[k] !== undefined).map((k) => [k, o[k]]));
+
+function publicMember(m, viewer) {
+  return {
+    id: m.id,
+    label: viewer.role === 'admin' || m.userId === viewer.userId ? m.label || '' : '',
+    role: m.role,
+    lotId: m.lotId,
+    joined: Boolean(m.userId),
+    you: m.userId === viewer.userId,
+    invitedAt: viewer.role === 'admin' ? m.invitedAt : undefined,
+    inviteExpires: viewer.role === 'admin' && !m.userId ? m.inviteExpires : undefined,
+  };
 }
 
-/** List a user's OCs, claiming any pending invitations for their email. */
-export async function listForUser(env, user) {
-  const invites = await getList(env, K_INVITE + user.email);
-  for (const ocId of invites) {
-    const oc = await getOc(env, ocId);
-    const m = oc && oc.members.find((x) => x.email === user.email);
-    if (m) {
-      if (!m.userId) {
-        m.userId = user.id;
-        m.joinedAt = todayIso();
-        oc.version += 1;
-        await putOc(env, oc);
-      }
-      await addToList(env, K_USEROCS + user.id, ocId);
-    }
+/**
+ * What a member may see. Administrators see everything except invite secrets.
+ * Owners get an explicit allowlist: OC records are open to lot owners (s 146),
+ * but other owners' contact details, previous owners, who-did-what, other
+ * people's complaints and portal secrets are not.
+ */
+export function viewFor(oc, member) {
+  const viewer = { role: member.role, userId: member.userId, lotId: member.lotId };
+  if (member.role === 'admin') {
+    const v = JSON.parse(JSON.stringify(oc));
+    v.members = oc.members.map((m) => publicMember(m, viewer));
+    return v;
   }
-  if (invites.length) await kv(env).delete(K_INVITE + user.email);
+  const own = (lotId) => lotId && lotId === member.lotId;
+  return {
+    schema: oc.schema,
+    id: oc.id,
+    version: oc.version,
+    createdAt: oc.createdAt,
+    updatedAt: oc.updatedAt,
+    restricted: true,
+    profile: pick(oc.profile, ['name', 'planNumber', 'ocNumber', 'address', 'abn', 'gstRegistered', 'registeredDate', 'servicesOnly', 'hasCommonProperty', 'hasCommonPropertyBuildings', 'multiLevel', 'singleDwellings', 'insuranceArrangements', 'rules', 'rulesRecordedDate', 'bank', 'contactEmail']),
+    settings: oc.settings,
+    lots: oc.lots.map((l) => (own(l.id)
+      ? { ...l }
+      : {
+        id: l.id, number: l.number, unit: l.unit, entitlement: l.entitlement, liability: l.liability, occupiable: l.occupiable,
+        occupancy: l.occupancy, noticeDelivery: l.noticeDelivery,
+        owners: (l.owners || []).map((o) => ({ name: o.name, postalAddress: o.postalAddress, hasEmail: Boolean(o.email) })),
+      })),
+    officeHolders: oc.officeHolders,
+    members: oc.members.map((m) => publicMember(m, viewer)),
+    budgets: oc.budgets,
+    levies: oc.levies.map((l) => ({ ...l, payments: (l.payments || []).map((p) => (own(l.lotId) ? p : pick(p, ['id', 'date', 'amountCents']))) })),
+    transactions: oc.transactions.map((t) => pick(t, ['id', 'date', 'type', 'fund', 'category', 'payee', 'description', 'amountCents', 'gstCents', 'invoiceNo', 'approval', 'resolutionId', 'levyId', 'certificateId'])),
+    meetings: oc.meetings.map((m) => ({ ...m, attendance: (m.attendance || []).map((a) => pick(a, ['lotId', 'mode', 'proxyName'])) })),
+    motions: oc.motions.map((m) => ({ ...m, votes: (m.votes || []).map((v) => pick(v, ['lotId', 'vote', 'at'])), petition: m.petition ? { upheld: m.petition.upheld, receivedAt: m.petition.receivedAt } : undefined })),
+    proxies: (oc.proxies || []).filter((p) => own(p.lotId)),
+    insurance: oc.insurance,
+    valuations: oc.valuations,
+    maintenance: oc.maintenance.map((w) => { const { reportedBy, ...rest } = w; return { ...rest, mine: reportedBy === member.userId }; }),
+    contracts: oc.contracts,
+    ordersNotices: oc.ordersNotices,
+    disputes: oc.disputes.filter((d) => own(d.raisedByLotId) || own(d.againstLotId)).map((d) => { const { raisedBy, ...rest } = d; return rest; }),
+    certificates: oc.certificates.map((c) => (own(c.lotId) ? { ...c } : pick(c, ['id', 'lotId', 'requestedAt', 'turnaround', 'additional', 'feeCents', 'feePaidAt', 'issuedAt']))),
+    documents: oc.documents.map((d) => { const { uploadedBy, ...rest } = d; return rest; }),
+    tasks: [],
+    completions: Object.fromEntries(Object.entries(oc.completions || {}).map(([k, c]) => [k, pick(c, ['at', 'note'])])),
+    audit: oc.audit.filter((a) => !a.private).map((a) => ({ at: a.at, type: a.type, summary: a.summary, by: '' })),
+  };
+}
 
+/** List a user's OCs. */
+export async function listForUser(env, user) {
   const ids = await getList(env, K_USEROCS + user.id);
   const out = [];
   for (const id of ids) {
     const oc = await getOc(env, id);
-    const m = oc && oc.members.find((x) => x.userId === user.id || x.email === user.email);
+    const m = oc && oc.members.find((x) => x.userId === user.id);
     if (!m) continue;
     out.push({ id: oc.id, name: oc.profile.name, planNumber: oc.profile.planNumber, lots: oc.lots.length, role: m.role, lotId: m.lotId });
   }
@@ -107,12 +174,14 @@ export async function listForUser(env, user) {
 }
 
 export async function createOc(env, user, { profile = {}, settings = {}, lots = [], myLotNumber = null } = {}) {
+  const mine = await getList(env, K_USEROCS + user.id);
+  if (mine.length >= 20) throw new OcError('You already belong to 20 owners corporations', 'limit');
   let oc = emptyOc();
-  oc.members.push({ email: user.email, userId: user.id, role: 'admin', lotId: null, invitedAt: todayIso(), joinedAt: todayIso() });
-  const ctx = { actor: { email: user.email, userId: user.id }, role: 'admin' };
+  oc.members.push({ id: `mem_${user.id.slice(0, 12)}`, label: user.fullName || 'Creator', userId: user.id, role: 'admin', lotId: null, invitedAt: todayIso(), joinedAt: todayIso() });
+  const ctx = { actor: { userId: user.id }, role: 'admin' };
   oc = applyCommand(oc, { type: 'updateProfile', payload: profile }, ctx).oc;
   if (Object.keys(settings).length) oc = applyCommand(oc, { type: 'updateSettings', payload: settings }, ctx).oc;
-  for (const lot of lots.slice(0, 20)) oc = applyCommand(oc, { type: 'upsertLot', payload: lot }, ctx).oc;
+  for (const lot of (Array.isArray(lots) ? lots : []).slice(0, 20)) oc = applyCommand(oc, { type: 'upsertLot', payload: lot }, ctx).oc;
   if (myLotNumber) {
     const lot = oc.lots.find((l) => l.number === String(myLotNumber));
     if (lot) oc.members[0].lotId = lot.id;
@@ -122,43 +191,56 @@ export async function createOc(env, user, { profile = {}, settings = {}, lots = 
   return oc;
 }
 
+function sameToken(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+}
+
+/** Accept an invite link: bind the member to this user. Single use, expires after 14 days. */
+export async function joinOc(env, user, ocId, token) {
+  const oc = await getOc(env, ocId);
+  if (!oc) throw new OcError('This invitation link is not valid', 'invalid_invite', 404);
+  if (oc.members.some((m) => m.userId === user.id)) return { oc, alreadyMember: true };
+  const m = oc.members.find((x) => !x.userId && x.inviteToken && sameToken(x.inviteToken, String(token || '')));
+  if (!m) throw new OcError('This invitation link is not valid or has already been used. Ask your secretary for a new one.', 'invalid_invite', 404);
+  if (m.inviteExpires && m.inviteExpires < todayIso()) throw new OcError('This invitation has expired. Ask your secretary for a new link.', 'invite_expired', 410);
+  m.userId = user.id;
+  m.joinedAt = todayIso();
+  delete m.inviteToken;
+  delete m.inviteExpires;
+  oc.version += 1;
+  oc.updatedAt = new Date().toISOString();
+  oc.audit.push({ at: oc.updatedAt, by: user.id, type: 'joined', summary: `A ${m.role} joined the portal${m.lotId ? ` (${lotLabel(oc, m.lotId)})` : ''}` });
+  await putOc(env, oc);
+  await addToList(env, K_USEROCS + user.id, oc.id);
+  return { oc, member: m };
+}
+
 /** Apply a command with optimistic concurrency and keep the indexes in sync. */
 export async function runAction(env, { user, oc, member }, { type, payload, version }) {
-  if (version !== undefined && version !== null && Number(version) !== oc.version) {
-    return { conflict: true, oc };
+  if (version === undefined || version === null || !Number.isInteger(Number(version))) {
+    throw new OcError('The request is missing the version you last saw. Refresh the page and try again.', 'version_required');
   }
-  const ctx = { actor: { email: user.email, userId: user.id, name: user.fullName }, role: member.role, lotId: member.lotId };
+  if (Number(version) !== oc.version) return { conflict: true, oc };
+  const ctx = { actor: { userId: user.id, name: user.fullName }, role: member.role, lotId: member.lotId };
   const { oc: next, result } = applyCommand(oc, { type, payload }, ctx);
 
-  // Re-check the stored version immediately before writing (narrow the race window).
+  // Re-check the stored version immediately before writing (narrows the race window).
   const latest = await getOc(env, oc.id);
-  if (latest.version !== oc.version) return { conflict: true, oc: latest };
+  if (!latest || latest.version !== oc.version) return { conflict: true, oc: latest || oc };
   await putOc(env, next);
 
-  if (result.invited) {
-    // Existing account? attach directly; otherwise leave an invite to claim at sign-in.
-    const existingUserId = await kv(env).get('email:' + result.invited);
-    if (existingUserId) await addToList(env, K_USEROCS + existingUserId, oc.id);
-    else await addToList(env, K_INVITE + result.invited, oc.id);
-  }
-  if (result.removed) {
-    if (result.removed.userId) await removeFromList(env, K_USEROCS + result.removed.userId, oc.id);
-    await removeFromList(env, K_INVITE + result.removed.email, oc.id);
-  }
+  if (result.removed?.userId) await removeFromList(env, K_USEROCS + result.removed.userId, oc.id);
   if (result.fileId) await kv(env).delete(`${K_FILE}${oc.id}:${result.fileId}`);
-
-  const saved = await getOc(env, oc.id);
-  if (!saved || saved.version !== next.version) {
-    return { error: 'The change could not be verified after saving. Please refresh.' };
-  }
-  return { oc: saved, result };
+  return { oc: next, result };
 }
 
 // ------------------------------------------------------------------ files
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+export const MAX_FILES_PER_OC = 400;
 
 export async function putFile(env, ocId, fileId, file) {
   await kv(env).put(`${K_FILE}${ocId}:${fileId}`, JSON.stringify(file));
 }
-export const getFile = (env, ocId, fileId) => kv(env).get(`${K_FILE}${ocId}:${fileId}`, 'json');
+export const getFile = (env, ocId, fileId) => (typeof fileId === 'string' && /^file_\w+$/.test(fileId) ? kv(env).get(`${K_FILE}${ocId}:${fileId}`, 'json') : null);

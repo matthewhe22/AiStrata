@@ -3,10 +3,12 @@ import React, { useMemo, useState } from 'react';
 import {
   levyStatus, outstandingCents, lotBalance, planLevyRun, budgetFor, budgetTotals, currentFy, financialYear,
   financialStatement, gstSummary, fundBalances, lotLabel, ownerNames, fmtMoney, addDays, addMonths, docs, sum, tierOf,
+  currentAnnualFeesCents, STATUTORY,
 } from '../../oc-core/src/index.js';
 import { useOc } from './ctx.js';
+import { usableResolutions, resolutionOptions } from './resolutions.js';
 import {
-  Button, Card, PageHeader, Badge, Money, D, Table, Empty, FormModal, Field, Input, Select, Tabs, Stat,
+  Button, Card, PageHeader, Badge, Money, D, Table, Empty, FormModal, Field, Input, Select, Tabs, Stat, Check, Textarea,
   openDocument, downloadCsv, Ref,
 } from './ui.jsx';
 
@@ -14,6 +16,11 @@ const isAdmin = (role) => role === 'admin';
 
 // ============================================================ Levies
 export function LeviesPage() {
+  const { role } = useOc();
+  return isAdmin(role) ? <AdminLevies /> : <OwnerLevies />;
+}
+
+function AdminLevies() {
   const { oc, today, role, run } = useOc();
   const [filter, setFilter] = useState('attention');
   const [modal, setModal] = useState(null);
@@ -70,6 +77,7 @@ export function LeviesPage() {
               {l.st.owingCents > 0 && l.issueDate <= today && <Button size="sm" onClick={() => setModal({ type: 'notice', levy: l, kind: 'fee' })}>Fee notice</Button>}
               {l.st.finalNoticeAvailable && <Button size="sm" kind="danger" onClick={() => setModal({ type: 'notice', levy: l, kind: 'final' })}>Final notice</Button>}
               {l.payments?.length > 0 && <Button size="sm" onClick={() => setModal({ type: 'payments', levy: l })}>Receipts</Button>}
+              {l.st.interestCents > 0 && !l.interestWaiver && <Button size="sm" onClick={() => setModal({ type: 'waiver', levy: l })}>Interest…</Button>}
             </div>) },
         ]} />
       </Card>
@@ -78,6 +86,7 @@ export function LeviesPage() {
       {modal?.type === 'notice' && <NoticeModal levy={modal.levy} kind={modal.kind} onClose={() => setModal(null)} />}
       {modal?.type === 'raise' && <RaiseModal budget={budget} onClose={() => setModal(null)} />}
       {modal?.type === 'special' && <SpecialLevyModal onClose={() => setModal(null)} />}
+      {modal?.type === 'waiver' && <WaiverModal levy={modal.levy} onClose={() => setModal(null)} />}
       {modal?.type === 'payments' && (
         <FormModal title="Payments received" submitLabel="Close" onClose={() => setModal(null)} onSubmit={async () => {}}>
           <ul className="facts field-wide">{modal.levy.payments.map((p) => (
@@ -157,18 +166,84 @@ function RaiseModal({ budget, onClose }) {
 
 function SpecialLevyModal({ onClose }) {
   const { oc, run, today } = useOc();
-  const passed = oc.motions.filter((m) => m.status === 'passed');
-  const [f, setF] = useState({ amount: '', purpose: '', dueDate: addDays(today, 30), fund: 'admin', resolutionId: passed[passed.length - 1]?.id || '' });
+  const annual = currentAnnualFeesCents(oc, today);
+  const [f, setF] = useState({ amount: '', purpose: '', dueDate: addDays(today, 30), fund: 'admin', resolutionId: '', basis: 'liability', lotId: oc.lots[0]?.id, shares: {}, benefitReason: '', urgentSafety: false, urgentReason: '' });
   const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  let cents = 0;
+  try { cents = Math.round(Number(f.amount || 0) * 100); } catch { /* ignore */ }
+  const needsSpecial = cents > STATUTORY.specialLevyMultiple * annual && !f.urgentSafety;
+  const options = usableResolutions(oc, today, { purposes: ['levy', 'expenditure'], type: needsSpecial ? 'special' : 'ordinary' });
   return (
-    <FormModal title="Special levy" onClose={onClose} submitLabel="Raise special levy" onSubmit={() => run('raiseSpecialLevy', f)}>
-      <p className="muted field-wide">For a cost outside the budget (e.g. driveway reseal). Needs an OC resolution <Ref>s 24</Ref>; shared by lot liability.</p>
+    <FormModal title="Special levy" wide onClose={onClose} submitLabel="Raise special levy" onSubmit={() => run('raiseSpecialLevy', f)}>
+      <p className="muted field-wide">For a cost outside the budget (e.g. a driveway reseal). Needs an OC resolution <Ref>s 24</Ref>. Current annual fees: {fmtMoney(annual)} — a levy above {fmtMoney(annual * 2)} needs a <strong>special</strong> resolution <Ref>s 24(4)</Ref>.</p>
       <Field label="Total amount ($)"><Input value={f.amount} onChange={s('amount')} inputMode="decimal" /></Field>
       <Field label="Due date" hint="At least 28 days away"><Input type="date" value={f.dueDate} onChange={s('dueDate')} /></Field>
       <Field label="Purpose" wide><Input value={f.purpose} onChange={s('purpose')} /></Field>
+      <Field label="Shared by" wide><Select value={f.basis} onChange={s('basis')} options={[['liability', 'Lot liability (usual, s 24(2))'], ['benefit', 'Benefit — works mainly for some lots (s 24(2A))'], ['particular_use', 'One lot — works arising from its particular use (s 24(2B))']]} /></Field>
+      {f.basis === 'particular_use' && <Field label="Lot"><Select value={f.lotId} onChange={s('lotId')} options={oc.lots.map((l) => [l.id, lotLabel(oc, l.id)])} /></Field>}
+      {f.basis === 'benefit' && <div className="field-wide">
+        <span className="field-l">Share of the benefit for each lot (any numbers — e.g. 2, 1, 0)</span>
+        <div className="row wrap">{oc.lots.map((l) => <label key={l.id} className="field" style={{ width: 120 }}><span className="field-h">{lotLabel(oc, l.id)}</span><input className="inp" inputMode="decimal" value={f.shares[l.id] ?? ''} onChange={(e) => setF((x) => ({ ...x, shares: { ...x.shares, [l.id]: e.target.value } }))} /></label>)}</div>
+        <Field label="Which lots benefit, and why"><Input value={f.benefitReason} onChange={s('benefitReason')} /></Field>
+      </div>}
       <Field label="Fund"><Select value={f.fund} onChange={s('fund')} options={[['admin', 'Administrative fund'], ['maintenance', 'Maintenance fund']]} /></Field>
-      <Field label="Approving resolution"><Select value={f.resolutionId} onChange={s('resolutionId')} options={[['', '— select —'], ...passed.map((m) => [m.id, m.title])]} /></Field>
+      <Field label={`Approving ${needsSpecial ? 'special ' : ''}resolution`}><Select value={f.resolutionId} onChange={s('resolutionId')} options={resolutionOptions(options, options.length ? '— select —' : '— none available: create the motion first —')} /></Field>
+      <div className="field-wide"><Check checked={f.urgentSafety} onChange={s('urgentSafety')} label="Urgent repairs needed for safety or to prevent significant loss or damage (s 24(5))" /></div>
+      {f.urgentSafety && <Field label="Why the work was urgent" wide><Input value={f.urgentReason} onChange={s('urgentReason')} /></Field>}
     </FormModal>
+  );
+}
+
+function WaiverModal({ levy, onClose }) {
+  const { oc, run } = useOc();
+  const [f, setF] = useState({ decision: 'waive', reason: '' });
+  return (
+    <FormModal title={`Interest on ${lotLabel(oc, levy.lotId)}'s overdue fee`} onClose={onClose} submitLabel="Record decision" onSubmit={() => run('decideInterestWaiver', { levyId: levy.id, ...f })}>
+      <p className="field-wide muted">The OC may waive interest in a particular case. Every decision to waive or not to waive, with reasons, must be reported to the next AGM <Ref>s 29(3)–(4)</Ref> — it is added to the agenda automatically.</p>
+      <Field label="Decision"><Select value={f.decision} onChange={(v) => setF((x) => ({ ...x, decision: v }))} options={[['waive', 'Waive the interest'], ['not_waive', 'Do not waive']]} /></Field>
+      <Field label="Reasons" wide><Textarea value={f.reason} onChange={(v) => setF((x) => ({ ...x, reason: v }))} rows={3} /></Field>
+    </FormModal>
+  );
+}
+
+/** What an ordinary lot owner sees: their own fees, how to pay, notices and receipts. */
+function OwnerLevies() {
+  const { oc, today, lotId } = useOc();
+  const lot = oc.lots.find((l) => l.id === lotId);
+  const b = oc.profile.bank || {};
+  if (!lot) return <><PageHeader title="My fees" /><Empty title="No lot linked to your account">Ask your secretary to link your portal access to your lot.</Empty></>;
+  const mine = oc.levies.filter((l) => l.lotId === lot.id && !l.voided).map((l) => ({ ...l, st: levyStatus(oc, l, today) })).sort((a, c) => (a.dueDate < c.dueDate ? 1 : -1));
+  const bal = lotBalance(oc, lot.id, today);
+  const issuedOwing = mine.filter((l) => l.st.owingCents > 0 && l.issueDate <= today);
+  return (
+    <>
+      <PageHeader title="My fees" sub={<>Fees for {lotLabel(oc, lot.id)} are shared by lot liability ({lot.liability} of {sum(oc.lots, (l) => Number(l.liability))}) <Ref>s 28</Ref>.</>} />
+      <div className="stats">
+        <Stat label="Balance owing" value={fmtMoney(Math.max(0, bal.balanceCents))} tone={bal.overdueCents ? 'red' : 'green'} sub={bal.overdueCents ? `${fmtMoney(bal.overdueCents)} overdue` : 'Nothing overdue'} />
+        <Stat label="Paid to date" value={fmtMoney(bal.paidCents)} />
+        {bal.interestCents > 0 && <Stat label="Interest accrued" value={fmtMoney(bal.interestCents)} sub="On overdue fees (s 29)" />}
+      </div>
+      <Card title="How to pay">
+        {b.account ? (
+          <ul className="facts">
+            <li>Account name: <strong>{b.name || 'Owners corporation'}</strong></li>
+            <li>BSB <strong>{b.bsb}</strong> · Account <strong>{b.account}</strong></li>
+            <li>Reference: <strong>LOT{lot.number}</strong> — please always include it</li>
+          </ul>
+        ) : <p>The OC's bank details have not been entered yet — ask your secretary.</p>}
+      </Card>
+      <Card title="My fee instalments" action={issuedOwing.length > 0 && <Button size="sm" onClick={() => openDocument(docs.feeNotice(oc, lot.id, issuedOwing.map((l) => l.id)))}>Download fee notice</Button>} pad={false}>
+        <Table rows={mine} empty={<Empty title="No fees yet">Fees appear here once the OC has approved its budget and raised fees.</Empty>} cols={[
+          { h: 'Description', r: (l) => l.description },
+          { h: 'Due', r: (l) => <D d={l.dueDate} /> },
+          { h: 'Amount', n: true, r: (l) => <Money cents={l.amountCents} /> },
+          { h: 'Owing', n: true, r: (l) => <Money cents={l.st.owingCents} /> },
+          { h: 'Status', r: (l) => <Badge status={l.st.stage}>{l.st.label}</Badge> },
+          { h: 'Receipts', r: (l) => (l.payments || []).map((p) => <div key={p.id} className="small"><D d={p.date} /> · {fmtMoney(p.amountCents)}{p.ref ? ` · ${p.ref}` : ''}</div>) },
+        ]} />
+      </Card>
+      <p className="muted small">If you dispute a fee, raise it in Disputes — the dispute process in the rules applies, and the OC must follow it before taking recovery action.</p>
+    </>
   );
 }
 
@@ -204,7 +279,7 @@ function BudgetTab() {
   const view = editing ? lines : (budget?.lines || []).map((l) => ({ ...l, amount: (l.amountCents / 100).toFixed(2) }));
   const startEdit = () => setLines((budget?.lines || prev?.lines || [{ fund: 'admin', category: 'Insurance', description: '', amountCents: 0 }]).map((l) => ({ ...l, id: budget ? l.id : undefined, amount: (l.amountCents / 100).toFixed(2) })));
   const totalCents = sum(view, (l) => Math.round(Number(l.amount || 0) * 100));
-  const passed = oc.motions.filter((m) => m.status === 'passed');
+  const budgetResolutions = usableResolutions(oc, today, { purposes: ['budget'] });
   const [resolutionId, setRes] = useState('');
 
   return (
@@ -245,7 +320,7 @@ function BudgetTab() {
       {approve && (
         <FormModal title={`Approve budget FY ${fy}`} onClose={() => setApprove(false)} submitLabel="Approve" onSubmit={() => run('approveBudget', { id: budget.id, resolutionId })}>
           <p className="field-wide">Fees are fixed by OC resolution <Ref>s 23</Ref>. Select the resolution that approved this budget (passed at the AGM or by ballot). No resolution yet? Create a motion in <a href="#/meetings">Meetings & votes</a>.</p>
-          <Field label="Resolution" wide><Select value={resolutionId} onChange={setRes} options={[['', tierOf(oc) === 5 ? '— agreed by both owners (tier 5) —' : '— select —'], ...passed.map((m) => [m.id, `${m.title} (${m.decidedAt || ''})`])]} /></Field>
+          <Field label="Resolution approving this budget" wide hint={tierOf(oc) === 5 ? 'Two-lot OC: record the decision as a ballot both owners vote on.' : 'Only resolutions about the budget that are in force and not already used are listed.'}><Select value={resolutionId} onChange={setRes} options={resolutionOptions(budgetResolutions, budgetResolutions.length ? '— select —' : '— none yet: create a “budget” motion first —')} /></Field>
         </FormModal>
       )}
     </>
@@ -307,7 +382,7 @@ function CashbookTab() {
 
 function TxModal({ type, onClose }) {
   const { oc, run, today } = useOc();
-  const passed = oc.motions.filter((m) => m.status === 'passed');
+  const passed = usableResolutions(oc, today, { unused: false });
   const [f, setF] = useState({ type, date: today, fund: 'admin', category: type === 'income' ? 'Other income' : 'Repairs & maintenance', payee: '', description: '', amount: '', gst: '', invoiceNo: '', approval: '', resolutionId: '' });
   const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   return (

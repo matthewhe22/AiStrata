@@ -23,7 +23,12 @@ export const STATUTORY = {
   vcatAfterFinalDays: 28, // s 32(2)(c), s 163(2)
   valuationYears: 5, // s 65(2)
   certificateBusinessDays: 10, // s 151 / Regs
-  recordsRetentionYears: 7, // s 145
+  recordsRetentionYears: 7, // s 145 (ballot papers and proxies: 12 months)
+  firstMeetingMonths: 6, // s 66
+  proxyLapseMonths: 12, // s 89C(6)
+  arrearsClearBusinessDays: 4, // s 89B(3)
+  specialLevyMultiple: 2, // s 24(4)
+  proceedingsOrdinaryMultiple: 2, // s 18(2)
   specialResolutionShare: 0.75, // s 96
   quorumShare: 0.5, // s 77
   publicLiabilityMinCents: 20_000_000_00, // $20m — Regs 2018 (s 60)
@@ -35,9 +40,9 @@ export const STATUTORY = {
 // Fee unit value is re-indexed every 1 July.
 export const FEE_UNIT = { value: 17.27, year: '2026-27' };
 export const CERT_FEES = {
-  standard: { label: '6–10 business days', units: 9.64, businessDays: 10 },
-  express: { label: '3–5 business days', units: 14.46, businessDays: 5 },
-  urgent: { label: '2 business days', units: 17.35, businessDays: 2 },
+  standard: { label: '6–10 business days', units: 9.64, additionalUnits: 5.30, businessDays: 10 },
+  express: { label: '3–5 business days', units: 14.46, additionalUnits: 7.95, businessDays: 5 },
+  urgent: { label: '2 business days', units: 17.35, additionalUnits: 9.54, businessDays: 2 },
 };
 export const RECORD_FEES = {
   register: { label: 'Copy of register', units: 3.03 },
@@ -58,7 +63,7 @@ export const TIER_DEFS = {
   5: 'Two-lot subdivision, or services-only owners corporation',
 };
 
-/** s 7, 7A, 8 */
+/** s 7, 7A, 8 — `lotCount` is the number of *occupiable* lots (accessory lots excluded). */
 export function computeTier({ lotCount, servicesOnly = false }) {
   if (servicesOnly || lotCount <= 2) return 5;
   if (lotCount <= 9) return 4;
@@ -88,7 +93,10 @@ export function requirements(tier) {
     register: t5 ? 'exempt' : 'required', // s 147
     approvedFeeForms: t5 ? 'exempt' : 'required', // s 31, 32
     voteRestrictionForArrears: t5 ? 'exempt' : 'applies', // s 89B
-    resolutions: t5 ? 'exempt' : 'applies', // Pt 4 Div 7
+    // s 7A(2): for a 2-lot OC a special resolution means a unanimous resolution.
+    resolutions: t5 ? 'special_means_unanimous' : 'applies', // Pt 4 Div 7
+    legalProceedingsResolution: t5 ? 'exempt' : 'applies', // s 18
+    officeHolders: 'applies', // Pt 4 Div 8 is not in the s 7A exemptions
   };
 }
 
@@ -99,12 +107,15 @@ export function requirements(tier) {
 export const SECTIONS = {
   's4': 'Functions of the OC: manage and administer common property, repair and maintain it, take out insurance, keep records, and carry out any other function conferred by the Act or the rules.',
   's7': 'Five tiers. Tier 4 = 3–9 occupiable lots; tier 5 = two-lot subdivisions or services-only OCs.',
-  's7A': 'Tier 5 (two-lot) OCs are exempt from many requirements: insurance in the OC name, approved fee notice forms, financial statements, maintenance plans, AGM/meeting/ballot procedures, special/unanimous resolutions, and the OC register.',
+  's7A': 'Tier 5 (two-lot) OCs are exempt from s 18, 31, 32, 59–62, 65, 89A, 89B and 95–97, from the accounts, audit, maintenance plan and fund rules, from the first-meeting, AGM, SGM, meeting-procedure and ballot rules, from the records and register rules, and from the Part 10 grievance procedure. For a two-lot OC a special resolution means a unanimous resolution (both lots).',
+  's18': 'The OC must not start a court or VCAT proceeding unless authorised by special resolution — or by ordinary resolution if the claim is for no more than twice the current annual fees, or for a non-monetary order (as amended in 2026).',
+  's24': 'Special (extraordinary) fees are based on lot liability, except that works carried out wholly or substantially for some lots must be levied so that the lot that benefits more pays more. A special resolution is needed if the amount is more than twice the current annual fees, unless the work was urgently needed for safety or to prevent significant loss or damage.',
+  's61': 'If a building is above or below common property or another lot (multi-level), the OC must insure all lots on the plan (building and public liability), except single-storey buildings.',
+  's61A': 'A plan of multiple single dwellings with common property may, by unanimous resolution, make each lot owner responsible for insuring their own lot.',
   's23': 'The OC may levy annual fees on lot owners in proportion to lot liability. Fees are set by resolution (usually when the annual budget is approved at the AGM).',
-  's24': 'Extraordinary (special) fees and charges may be levied for a particular purpose.',
   's27': 'The OC must keep a bank account in its own name; all money received must be paid into it.',
   's28': 'Lot owners are liable to pay fees in proportion to their lot liability.',
-  's29': 'The OC may, by resolution, charge interest on overdue fees at a rate not exceeding the Penalty Interest Rates Act 1983 rate.',
+  's29': 'If authorised by a resolution at a general meeting, the OC may charge interest on overdue amounts at no more than the Penalty Interest Rates Act 1983 rate. It may waive interest in a particular case and must report waiver decisions, with reasons, to the AGM.',
   's31': 'Fee notice in the approved form: lot owner must pay within 28 days; must state any interest rate and the dispute process.',
   's32': 'If unpaid 28 days after the fee notice, a final notice (approved form) may be given; it must state the OC intends to recover through VCAT if not paid within 28 days.',
   's33': 'The OC must keep proper financial records.',
@@ -116,8 +127,9 @@ export const SECTIONS = {
   's52': 'A significant alteration to common property requires a special resolution.',
   's59': 'The OC must take out reinstatement and replacement insurance on all buildings it is liable to insure (not required for tier 5).',
   's60': 'The OC must take out public liability insurance for the common property (minimum $20 million under the Regulations).',
-  's63': 'Insurance is not required where there is no common property.',
+  's63': 'If there is no common property, the OC may resolve by unanimous resolution that each lot owner arranges their own insurance.',
   's65': 'The OC must obtain a valuation of buildings it insures at least every 5 years and present the valuer’s report at the next general meeting. Tier 5 exempt.',
+  's66': 'The applicant for registration of the plan (usually the developer) must convene the first meeting of the OC within 6 months of registration.',
   's69': 'The OC must hold an AGM if it receives or pays out money in a financial year. No more than 15 months between AGMs.',
   's71': 'AGM agenda must include: committee election (if any), insurance details, fees fixed during the year, financial statements, proposed budget, delegations, required reports, and minutes of the previous AGM.',
   's72': 'At least 14 days’ written notice of the AGM to each lot owner, including date/time/place, agenda, text of special/unanimous resolutions, financial statements, proposed budget, the right to appoint a proxy, and the previous AGM minutes.',
@@ -128,19 +140,20 @@ export const SECTIONS = {
   's85': 'Ballot notice: at least 14 days before the closing date, with the motion text and a statement of the right to appoint a proxy.',
   's86': 'Ordinary resolution by ballot: a majority of votes returned, provided the votes returned are at least a quorum. Other matters need a special or unanimous resolution.',
   's87': 'One vote for each lot.',
-  's89B': 'A lot owner whose fees are in arrears may not vote on ordinary resolutions (tier 5 exempt).',
-  's89C': 'Lot owners may appoint a proxy.',
+  's89B': 'A lot owner in arrears cannot vote (in person, by ballot or by proxy) except on special or unanimous resolutions. Arrears count as paid only if paid in cash, or otherwise at least 4 business days before the vote. Tier 5 exempt.',
+  's89C': 'A proxy must be in the prescribed form, name an individual and be delivered to the secretary. It takes effect from the first meeting after delivery and lapses after 12 months (or earlier if stated). A lot owner in arrears cannot vote as a proxy for another owner.',
+  's89D': 'With 20 or fewer occupiable lots, a person may vote as proxy for no more than one lot owner at a meeting (family members excepted).',
   's95': 'Unanimous resolution: passed by all lots (by entitlement if a ballot or poll).',
   's96': 'Special resolution: 75% of the total votes of all lots, or 75% of total lot entitlement if a ballot or poll is taken. Needed e.g. to make or change rules.',
-  's97': 'Interim special resolution: if at least 50% of total votes are in favour and no more than 25% against, it becomes a special resolution after 29 days unless owners object.',
+  's97': 'Interim special resolution (meeting or ballot): at least 50% of total votes for and no more than 25% against — or, at a general meeting with a quorum, no votes against. Notice must go to all owners within 14 days; it becomes a special resolution after 29 days unless owners with more than 25% of the total votes petition the secretary.',
   's98': 'The OC must have a chairperson (elected at a general meeting).',
-  's99': 'The OC must have a secretary (elected at a general meeting) where there is no manager.',
+  's99': 'Lot owners may elect a secretary at a general meeting. Without a manager, a secretary is strongly recommended to keep records and send notices.',
   's100': 'Committee: required for tiers 1–3; optional for tiers 4 and 5.',
   's138': 'Rules are made, amended or revoked by special resolution and must be recorded with Land Use Victoria.',
   's139': 'Model rules (Schedule 2 of the Regulations) apply to any matter not covered by the OC’s own registered rules.',
   's143': 'The OC must give a copy of the rules to lot owners on request.',
   's144': 'The OC must keep records including the register, minutes, financial records, contracts, insurance policies and correspondence.',
-  's145': 'Records must be kept for at least 7 years.',
+  's145': 'Records must be kept for at least 7 years (ballot papers and voting records 12 months; proxies 12 months after they lapse).',
   's146': 'Lot owners (and their agents) may inspect OC records free of charge.',
   's147': 'The OC must keep an owners corporation register (tier 5 exempt).',
   's148': 'The register must hold: plan number and address; each owner’s name and address; manager details; total and per-lot liability and entitlement; rule amendment dates; notices and orders served on the OC; contracts, leases and licences; and insurance details (insurer, policy number, risk, amount, premium due and last paid).',

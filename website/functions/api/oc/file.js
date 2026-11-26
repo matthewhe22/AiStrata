@@ -1,7 +1,7 @@
 // POST /api/oc/file { ocId, name, mime, data(base64) } — store a document file (admins).
 // GET  /api/oc/file?ocId=&id= — download it (any member; records are open to owners, s 146).
 import { json } from '../_lib/auth.js';
-import { requireMember, putFile, getFile, errorResponse, MAX_FILE_BYTES } from '../_lib/oc-store.js';
+import { requireMember, putFile, getFile, errorResponse, rateLimit, MAX_FILE_BYTES } from '../_lib/oc-store.js';
 import { newId } from '../../../../oc-core/src/index.js';
 import { readJson } from '../_lib/oc-http.js';
 
@@ -14,9 +14,14 @@ export const onRequestPost = async ({ request, env }) => {
     const { ocId, name, mime, data } = body || {};
     const m = await requireMember(request, env, ocId, { adminOnly: true });
     if (m.response) return m.response;
+    const limited = await rateLimit(env, `upload:${m.user.id}`, 30, 3600);
+    if (limited) return limited;
     if (!ALLOWED.test(String(mime || ''))) return json({ error: 'Upload a PDF, image, Word, Excel, CSV or text file' }, 400);
-    const size = Math.floor((String(data || '').length * 3) / 4);
-    if (!data || size > MAX_FILE_BYTES) return json({ error: 'Files must be 5 MB or smaller' }, 413);
+    const b64 = String(data || '');
+    if (!b64 || b64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return json({ error: 'The file could not be read — please try again' }, 400);
+    const size = (b64.length / 4) * 3 - (b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0);
+    if (size > MAX_FILE_BYTES) return json({ error: 'Files must be 5 MB or smaller' }, 413);
+    if (m.oc.documents.filter((d) => d.fileId).length >= 400) return json({ error: 'This OC has reached its file storage limit' }, 413);
     const fileId = newId('file');
     await putFile(env, ocId, fileId, { name: String(name || 'file').slice(0, 200), mime, size, data });
     return json({ fileId, size });

@@ -93,6 +93,9 @@ export const outstandingCents = (levy) => Math.max(0, levy.amountCents - paidCen
 export function interestCents(oc, levy, today = todayIso()) {
   const pi = oc.settings.penaltyInterest || {};
   if (!pi.enabled) return 0;
+  if (levy.interestWaiver?.decision === 'waive') return 0; // s 29(3)
+  // Interest must be stated on the fee notice (s 31(2)(b)); none accrues without one.
+  if (!(levy.notices || []).some((n) => n.type === 'fee')) return 0;
   const rate = Math.min(Number(pi.rate) || 0, STATUTORY.penaltyInterestMaxRate);
   const owing = outstandingCents(levy);
   if (owing <= 0 || today <= levy.dueDate) return 0;
@@ -118,9 +121,20 @@ export function levyStatus(oc, levy, today = todayIso()) {
     return { stage: 'final_notice', label: 'Final notice served', owingCents: owing, interestCents: interest, nextActionDate: addDays(vcatFrom, 1) };
   }
   if (today < levy.issueDate) return { stage: 'scheduled', label: 'Scheduled', owingCents: owing, interestCents: 0 };
+  // s 31/32: the 28-day clocks run from the date a fee notice was actually given.
+  const feeNotice = (levy.notices || []).find((n) => n.type === 'fee');
+  if (!feeNotice) {
+    return {
+      stage: today <= levy.dueDate ? 'due' : 'overdue',
+      label: 'Fee notice not yet given',
+      owingCents: owing,
+      interestCents: today > levy.dueDate ? interest : 0,
+      needsFeeNotice: true,
+      finalNoticeAvailable: false,
+    };
+  }
   if (today <= levy.dueDate) return { stage: 'due', label: 'Due', owingCents: owing, interestCents: 0 };
-  const feeNoticeDate = (levy.notices || []).find((n) => n.type === 'fee')?.date || levy.issueDate;
-  const finalFrom = addDays(feeNoticeDate, STATUTORY.finalNoticeAfterDays);
+  const finalFrom = addDays(feeNotice.date, STATUTORY.finalNoticeAfterDays);
   return {
     stage: 'overdue',
     label: today > finalFrom ? 'Overdue — final notice available' : 'Overdue',

@@ -6,20 +6,33 @@
 // - Human gates: money-affecting and legal steps require explicit inputs
 //   (who approved, which resolution) — the portal records the decision, it
 //   never makes it.
+// - Audit summaries never contain email addresses or phone numbers: every
+//   member can read the activity log.
 
 import { STATUTORY, CERT_FEES, feeCapCents } from './law.js';
-import { clone, newId, toCents, assert, OcError, todayIso, financialYear, addDays, sum, allocate } from './util.js';
-import { lotById, tierOf, lotLabel } from './model.js';
-import { planLevyRun, materialiseLevyRun, outstandingCents, levyStatus } from './levies.js';
-import { tally, quorum } from './voting.js';
+import {
+  clone, newId, toCents, assert, OcError, todayIso, financialYear, addDays, addMonths, sum, allocate, fmtMoney,
+} from './util.js';
+import { lotById, tierOf, lotLabel, normalizeOc, budgetFor, budgetTotals, currentFy } from './model.js';
+import { planLevyRun, materialiseLevyRun, outstandingCents, levyStatus, inArrears } from './levies.js';
+import { tally, quorum, inForce, satisfiesType, inArrearsForVote } from './voting.js';
 
-// Commands any member (lot owner) may run; everything else needs 'admin'.
-const OWNER_COMMANDS = new Set(['castVote', 'reportMaintenance', 'raiseDispute', 'addTask', 'toggleTask']);
+// Commands any member (lot owner) may run — always as their own lot. Everything else needs 'admin'.
+const OWNER_COMMANDS = new Set(['castVote', 'reportMaintenance', 'raiseDispute']);
+
+// Size limits keep one member from growing the OC document without bound.
+export const LIMITS = {
+  lots: 120, members: 200, budgets: 50, levies: 6000, transactions: 8000, meetings: 300, motions: 1000, proxies: 500,
+  insurance: 300, valuations: 100, maintenance: 1500, contracts: 300, ordersNotices: 300, disputes: 500,
+  certificates: 1000, documents: 3000, tasks: 500,
+};
+
+export const MOTION_CATEGORIES = ['budget', 'expenditure', 'levy', 'interest', 'officers', 'rules', 'insurance', 'legal', 'general'];
 
 const str = (v, max = 2000) => String(v ?? '').trim().slice(0, max);
 const date = (v, label) => {
   const s = str(v, 10);
-  assert(/^\d{4}-\d{2}-\d{2}$/.test(s), `${label || 'Date'} must be a date (YYYY-MM-DD)`);
+  assert(/^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)), `${label || 'Date'} must be a date (YYYY-MM-DD)`);
   return s;
 };
 const optDate = (v, label) => (v ? date(v, label) : '');
@@ -28,6 +41,18 @@ const find = (arr, id, what) => {
   if (!x) throw new OcError(`${what} not found`, 'not_found', 404);
   return x;
 };
+const money = (v, label = 'Amount', { allowZero = true } = {}) => {
+  const c = toCents(v);
+  assert(c >= 0 && (allowZero || c > 0), `${label} must be ${allowZero ? 'zero or more' : 'more than zero'}`);
+  return c;
+};
+const safeUrl = (u) => {
+  const s = str(u, 500);
+  if (!s) return '';
+  assert(/^https?:\/\/[^\s]+$/i.test(s), 'Links must start with https:// or http://');
+  return s;
+};
+const PLACEHOLDER = /_{3,}|\[(?:insert|name|amount|date)[^\]]*\]/i;
 
 function owner(o = {}) {
   return {
@@ -38,32 +63,83 @@ function owner(o = {}) {
   };
 }
 
+/** Lot an owner acts as: owners are always their own lot; admins may name one. */
+function actingLot(oc, ctx, requested) {
+  if (ctx.role !== 'admin') return ctx.lotId || null;
+  if (requested) find(oc.lots, requested, 'Lot');
+  return requested || ctx.lotId || null;
+}
+
+/** Annual fees currently set under s 23 (gross of GST), for s 18 / s 24 thresholds. */
+export function currentAnnualFeesCents(oc, today) {
+  const fy = currentFy(oc, today);
+  const b = budgetFor(oc, fy.label);
+  const approved = b && b.status === 'approved' ? b : [...oc.budgets].filter((x) => x.status === 'approved').sort((a, c) => (a.fy < c.fy ? 1 : -1))[0];
+  if (!approved) return 0;
+  const t = budgetTotals(approved);
+  return oc.profile.gstRegistered ? Math.round(t.total * 1.1) : t.total;
+}
+
+/** s 18: resolution type needed to start a proceeding for `amountCents` (null = not required, tier 5). */
+export function proceedingsResolutionType(oc, amountCents, today) {
+  if (tierOf(oc) === 5) return null;
+  const annual = currentAnnualFeesCents(oc, today);
+  return amountCents <= STATUTORY.proceedingsOrdinaryMultiple * annual ? 'ordinary' : 'special';
+}
+
+/**
+ * Check that a resolution authorises an action: it exists, is in force today, is of the
+ * right purpose and type, and (for one-off decisions) has not already been used.
+ */
+function requireResolution(oc, id, { purposes, type = 'ordinary', today, generalMeeting = false, singleUse = true, what }) {
+  assert(id, `${what} needs an OC resolution. Create the motion in Meetings & votes, then link it here.`);
+  const m = find(oc.motions, id, 'Resolution');
+  assert(inForce(m, today), `“${m.title}” is not in force (${m.status}${m.effectiveFrom ? `, effective ${m.effectiveFrom}` : ''}). Interim resolutions take effect after 29 days.`);
+  assert(purposes.includes(m.category), `“${m.title}” was not a resolution about ${what.toLowerCase()} (its purpose is “${m.category}”).`);
+  assert(satisfiesType(oc, m, type), `${what} needs a ${type} resolution${tierOf(oc) === 5 && type === 'special' ? ' (for a two-lot OC, both lots in favour — s 7A(2))' : ''}; “${m.title}” was ${m.type}.`);
+  if (generalMeeting) assert(m.via === 'meeting', `${what} must be authorised at a general meeting, not by ballot.`);
+  if (singleUse) assert(!(m.usedFor || []).length, `“${m.title}” has already been used for ${m.usedFor?.[0]?.what}. Each decision needs its own resolution.`);
+  return m;
+}
+const markUsed = (m, what, refId) => { m.usedFor = [...(m.usedFor || []), { what, refId }]; };
+
+/** s 89C: is the proxy valid for a meeting held on `meetingDate`? */
+export function proxyValidAt(p, meetingDate, capacity = 'meeting') {
+  if (!p || p.revokedAt) return false;
+  if (!(p.capacities || []).includes(capacity)) return false;
+  // Effective from the first meeting held *after* delivery to the secretary (s 89C(4)).
+  if (capacity === 'meeting' ? !(p.deliveredAt < meetingDate) : !(p.deliveredAt <= meetingDate)) return false;
+  return meetingDate <= p.expiresAt;
+}
+
 const handlers = {
   // ------------------------------------------------------------ profile & settings
   updateProfile(oc, p) {
     const pr = oc.profile;
     for (const k of ['name', 'planNumber', 'ocNumber', 'abn', 'contactEmail', 'rules']) if (k in p) pr[k] = str(p[k], 200);
     if ('planNumber' in p) pr.planNumber = pr.planNumber.toUpperCase().replace(/\s+/g, '');
-    for (const k of ['gstRegistered', 'servicesOnly', 'hasCommonPropertyBuildings', 'multiLevel']) if (k in p) pr[k] = Boolean(p[k]);
+    for (const k of ['gstRegistered', 'servicesOnly', 'hasCommonProperty', 'hasCommonPropertyBuildings', 'multiLevel', 'singleDwellings']) if (k in p) pr[k] = Boolean(p[k]);
     if ('registeredDate' in p) pr.registeredDate = optDate(p.registeredDate, 'Registration date');
     if ('rulesRecordedDate' in p) pr.rulesRecordedDate = optDate(p.rulesRecordedDate, 'Rules recorded date');
-    if (p.address) pr.address = { ...pr.address, ...Object.fromEntries(Object.entries(p.address).map(([k, v]) => [k, str(v, 200)])) };
-    if (p.bank) pr.bank = { ...pr.bank, ...Object.fromEntries(Object.entries(p.bank).map(([k, v]) => [k, str(v, 80)])) };
+    if (p.address) for (const k of ['street', 'suburb', 'state', 'postcode']) if (k in p.address) pr.address[k] = str(p.address[k], 200);
+    if (p.bank) for (const k of ['name', 'bsb', 'account']) if (k in p.bank) pr.bank[k] = str(p.bank[k], 80);
     assert(['model', 'registered'].includes(pr.rules), 'Rules must be "model" or "registered"');
     return { summary: 'Updated OC details' };
   },
 
-  updateSettings(oc, p) {
+  updateSettings(oc, p, ctx) {
     const s = oc.settings;
-    if ('fyEnd' in p) { assert(/^\d{2}-\d{2}$/.test(p.fyEnd), 'FY end must be MM-DD'); s.fyEnd = p.fyEnd; }
+    if ('fyEnd' in p) { assert(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(p.fyEnd), 'FY end must be MM-DD'); s.fyEnd = p.fyEnd; }
     if ('feeFrequency' in p) { assert(['annual', 'half-yearly', 'quarterly', 'monthly'].includes(p.feeFrequency), 'Unknown frequency'); s.feeFrequency = p.feeFrequency; }
     if ('insuranceReminderDays' in p) s.insuranceReminderDays = Math.max(7, Math.min(120, Number(p.insuranceReminderDays) || 45));
     for (const k of ['auditOptIn', 'maintenancePlanOptIn']) if (k in p) s[k] = Boolean(p[k]);
     if (p.penaltyInterest) {
-      const pi = { ...s.penaltyInterest, ...p.penaltyInterest };
-      pi.rate = Number(pi.rate) || 0;
+      const pi = { enabled: Boolean(p.penaltyInterest.enabled), rate: Number(p.penaltyInterest.rate) || 0, resolutionId: p.penaltyInterest.resolutionId || null };
       assert(pi.rate >= 0 && pi.rate <= STATUTORY.penaltyInterestMaxRate, `Penalty interest cannot exceed the Penalty Interest Rates Act rate (${STATUTORY.penaltyInterestMaxRate}% p.a.) — s 29`);
-      if (pi.enabled) assert(pi.resolutionId && oc.motions.some((m) => m.id === pi.resolutionId && m.status === 'passed'), 'Charging interest needs a passed OC resolution (s 29). Link the resolution first.');
+      if (pi.enabled) {
+        const m = requireResolution(oc, pi.resolutionId, { purposes: ['interest'], today: ctx.today, generalMeeting: true, singleUse: false, what: 'Charging interest' });
+        if (m.rate) assert(pi.rate <= m.rate, `The resolution authorised at most ${m.rate}% p.a.`);
+      }
       s.penaltyInterest = pi;
     }
     if (p.openingBalance) {
@@ -73,8 +149,32 @@ const handlers = {
         maintenanceCents: toCents(p.openingBalance.maintenance),
       };
     }
-    if (p.feeUnit) s.feeUnit = { value: Number(p.feeUnit.value) || s.feeUnit.value, year: str(p.feeUnit.year, 10) || s.feeUnit.year };
+    if (p.feeUnit) {
+      const v = Number(p.feeUnit.value);
+      assert(!p.feeUnit.value || (v > 5 && v < 100), 'Fee unit value looks wrong — check consumer.vic.gov.au');
+      s.feeUnit = { value: v || s.feeUnit.value, year: str(p.feeUnit.year, 10) || s.feeUnit.year };
+    }
     return { summary: 'Updated settings' };
+  },
+
+  setInsuranceArrangement(oc, p, ctx) {
+    const a = { ...oc.profile.insuranceArrangements };
+    if ('s61AResolutionId' in p) {
+      if (p.s61AResolutionId) {
+        assert(oc.profile.singleDwellings && !oc.profile.multiLevel, 's 61A only applies to a plan of multiple single dwellings (not multi-level buildings).');
+        requireResolution(oc, p.s61AResolutionId, { purposes: ['insurance'], type: 'unanimous', today: ctx.today, singleUse: false, what: 'Owners insuring their own dwellings (s 61A)' });
+      }
+      a.s61AResolutionId = p.s61AResolutionId || null;
+    }
+    if ('s63ResolutionId' in p) {
+      if (p.s63ResolutionId) {
+        assert(!oc.profile.hasCommonProperty, 's 63 only applies where there is no common property.');
+        requireResolution(oc, p.s63ResolutionId, { purposes: ['insurance'], type: 'unanimous', today: ctx.today, singleUse: false, what: 'Owners arranging their own insurance (s 63)' });
+      }
+      a.s63ResolutionId = p.s63ResolutionId || null;
+    }
+    oc.profile.insuranceArrangements = a;
+    return { summary: 'Recorded insurance arrangement resolution' };
   },
 
   // ------------------------------------------------------------ lots & register
@@ -83,15 +183,16 @@ const handlers = {
     assert(number, 'Lot number is required');
     const entitlement = Number(p.entitlement);
     const liability = Number(p.liability);
-    assert(entitlement > 0 && liability > 0, 'Lot entitlement and lot liability must both be positive numbers (from the plan of subdivision)');
+    assert(entitlement > 0 && liability > 0 && entitlement < 1e7 && liability < 1e7, 'Lot entitlement and lot liability must both be positive numbers (from the plan of subdivision)');
     assert(!oc.lots.some((l) => l.number === number && l.id !== p.id), `Lot ${number} already exists`);
     const data = {
       number,
       unit: str(p.unit, 40),
       entitlement,
       liability,
-      owners: (p.owners || []).map(owner).filter((o) => o.name || o.email),
-      agent: p.agent ? { name: str(p.agent.name, 120), email: str(p.agent.email, 200).toLowerCase(), phone: str(p.agent.phone, 40) } : null,
+      occupiable: p.occupiable !== false, // accessory lots (car park, storage) are not occupiable (s 7)
+      owners: (p.owners || []).slice(0, 6).map(owner).filter((o) => o.name || o.email),
+      agent: p.agent && (p.agent.name || p.agent.email) ? { name: str(p.agent.name, 120), email: str(p.agent.email, 200).toLowerCase(), phone: str(p.agent.phone, 40) } : null,
       noticeDelivery: ['owner', 'agent'].includes(p.noticeDelivery) ? p.noticeDelivery : 'owner',
       occupancy: ['owner', 'tenant', 'vacant'].includes(p.occupancy) ? p.occupancy : 'owner',
       notes: str(p.notes, 1000),
@@ -102,7 +203,7 @@ const handlers = {
       Object.assign(lot, data);
       const changedOwner = JSON.stringify(prev.owners) !== JSON.stringify(lot.owners);
       if (changedOwner && p.ownershipChange) {
-        lot.ownerHistory = [...(lot.ownerHistory || []), { owners: prev.owners, until: date(p.ownershipChange.settlementDate, 'Settlement date'), noticeOfAcquisition: true }];
+        lot.ownerHistory = [...(lot.ownerHistory || []), { owners: prev.owners, until: date(p.ownershipChange.settlementDate, 'Settlement date'), noticeOfAcquisition: true }].slice(-20);
       }
       return { summary: `Updated Lot ${number}${changedOwner ? ' (owner details changed)' : ''}`, id: lot.id };
     }
@@ -119,13 +220,14 @@ const handlers = {
     return { summary: `Removed Lot ${lot.number}` };
   },
 
-  setOfficeHolders(oc, p) {
+  setOfficeHolders(oc, p, ctx) {
     const check = (id) => { if (id) find(oc.lots, id, 'Lot'); return id || null; };
+    if (p.resolutionId) requireResolution(oc, p.resolutionId, { purposes: ['officers', 'general'], today: ctx.today, singleUse: false, what: 'Electing office holders' });
     oc.officeHolders = {
       chairpersonLotId: check(p.chairpersonLotId),
       secretaryLotId: check(p.secretaryLotId),
       treasurerLotId: check(p.treasurerLotId),
-      committeeLotIds: (p.committeeLotIds || []).map(check).filter(Boolean),
+      committeeLotIds: [...new Set((p.committeeLotIds || []).map(check).filter(Boolean))],
       electedAt: optDate(p.electedAt, 'Election date'),
       resolutionId: p.resolutionId || null,
     };
@@ -137,14 +239,13 @@ const handlers = {
     const fy = financialYear(date(p.fyStart || ctx.today, 'FY start'), oc.settings.fyEnd);
     let b = oc.budgets.find((x) => x.fy === fy.label);
     if (b && b.status === 'approved') throw new OcError('This budget is approved. Changes need a new resolution — record an amended budget as a new motion.', 'locked');
-    const lines = (p.lines || []).map((l) => ({
-      id: l.id || newId('bl'),
+    const lines = (p.lines || []).slice(0, 200).map((l) => ({
+      id: newId('bl'),
       fund: l.fund === 'maintenance' ? 'maintenance' : 'admin',
       category: str(l.category, 80) || 'Other',
       description: str(l.description, 200),
-      amountCents: toCents(l.amount ?? (l.amountCents / 100)),
+      amountCents: money(l.amount ?? (l.amountCents / 100), 'Budget amounts'),
     })).filter((l) => l.amountCents !== 0 || l.description);
-    assert(lines.every((l) => l.amountCents >= 0), 'Budget amounts must be positive (enter expenses as positive amounts, ex GST)');
     if (!b) { b = { id: newId('bud'), fy: fy.label, fyStart: fy.start, fyEnd: fy.end, status: 'draft' }; oc.budgets.push(b); }
     b.lines = lines;
     b.notes = str(p.notes, 2000);
@@ -154,14 +255,13 @@ const handlers = {
 
   approveBudget(oc, p, ctx) {
     const b = find(oc.budgets, p.id, 'Budget');
+    assert(b.status !== 'approved', 'This budget is already approved');
     assert(b.lines?.length, 'Budget has no lines');
-    if (tierOf(oc) !== 5) {
-      const m = oc.motions.find((x) => x.id === p.resolutionId);
-      assert(m && m.status === 'passed', 'Approving the budget and fees needs a passed OC resolution (AGM or ballot). Select it, or create the motion first.');
-    }
+    const m = requireResolution(oc, p.resolutionId, { purposes: ['budget'], today: ctx.today, what: 'Approving the budget and fixing fees (s 23)' });
+    markUsed(m, `budget FY ${b.fy}`, b.id);
     b.status = 'approved';
     b.approvedAt = optDate(p.approvedAt, 'Approval date') || ctx.today;
-    b.resolutionId = p.resolutionId || null;
+    b.resolutionId = m.id;
     return { summary: `Approved budget FY ${b.fy}` };
   },
 
@@ -173,38 +273,66 @@ const handlers = {
     const created = materialiseLevyRun(oc, plan, { now: ctx.today });
     assert(created.length, 'Fees for this year have already been raised');
     oc.levies.push(...created);
-    return { summary: `Raised ${created.length} fee instalments for FY ${b.fy} (${(sum(created, (l) => l.amountCents) / 100).toFixed(2)} total)`, count: created.length };
+    return { summary: `Raised ${created.length} fee instalments for FY ${b.fy} (${fmtMoney(sum(created, (l) => l.amountCents))} total)`, count: created.length };
   },
 
+  /**
+   * s 24 special fees. Shared by lot liability (s 24(2)), or by benefit when the works
+   * are wholly or substantially for some lots (s 24(2A)), or charged to one lot for works
+   * arising from its particular use (s 24(2B)). More than twice the current annual fees
+   * needs a special resolution (s 24(4)) unless urgent safety/loss works (s 24(5)).
+   */
   raiseSpecialLevy(oc, p, ctx) {
-    const total = toCents(p.amount);
-    assert(total > 0, 'Amount must be positive');
-    const m = oc.motions.find((x) => x.id === p.resolutionId);
-    if (tierOf(oc) !== 5) assert(m && m.status === 'passed', 'A special levy (s 24) needs a passed resolution. Link it first.');
+    const total = money(p.amount, 'Amount', { allowZero: false });
+    const purpose = str(p.purpose, 160);
+    assert(purpose, 'State what the special levy is for');
+    const annual = currentAnnualFeesCents(oc, ctx.today);
+    const overThreshold = total > STATUTORY.specialLevyMultiple * annual;
+    const urgent = Boolean(p.urgentSafety);
+    if (urgent) assert(str(p.urgentReason), 'Explain why immediate expenditure was necessary for safety or to prevent significant loss or damage (s 24(5))');
+    const type = overThreshold && !urgent ? 'special' : 'ordinary';
+    const m = requireResolution(oc, p.resolutionId, { purposes: ['levy', 'expenditure'], type, today: ctx.today, what: overThreshold && !urgent ? `A special levy of more than twice the annual fees (${fmtMoney(annual)}) (s 24(4))` : 'A special levy (s 24)' });
     const dueDate = date(p.dueDate, 'Due date');
     assert(dueDate >= addDays(ctx.today, STATUTORY.feeNoticePayDays), 'Due date must be at least 28 days after the notice (s 31)');
-    const weights = oc.lots.map((l) => Number(l.liability) || 0);
+
+    const basis = ['liability', 'benefit', 'particular_use'].includes(p.basis) ? p.basis : 'liability';
+    let weights;
+    if (basis === 'liability') {
+      weights = oc.lots.map((l) => Number(l.liability) || 0);
+    } else if (basis === 'particular_use') {
+      const lot = find(oc.lots, p.lotId, 'Lot');
+      weights = oc.lots.map((l) => (l.id === lot.id ? 1 : 0));
+    } else {
+      assert(str(p.benefitReason), 'Explain which lots benefit and why (s 24(2A))');
+      weights = oc.lots.map((l) => Math.max(0, Number(p.shares?.[l.id]) || 0));
+      assert(sum(weights) > 0, 'Enter each lot’s share of the benefit');
+    }
     const parts = allocate(total, weights);
     const batchId = newId('run');
     oc.lots.forEach((lot, i) => {
+      if (!parts[i]) return;
       oc.levies.push({
         id: newId('lev'), batchId, fy: financialYear(ctx.today, oc.settings.fyEnd).label, lotId: lot.id,
-        fund: p.fund === 'maintenance' ? 'maintenance' : 'admin', special: true,
+        fund: p.fund === 'maintenance' ? 'maintenance' : 'admin', special: true, basis,
         period: { from: ctx.today, to: dueDate, index: 1, of: 1 },
+        // Special levies are entered as the total payable; GST (if registered) is the 1/11 share.
         amountCents: parts[i], gstCents: oc.profile.gstRegistered ? Math.round(parts[i] / 11) : 0,
-        issueDate: ctx.today, dueDate, description: `Special levy — ${str(p.purpose, 160)}`,
-        payments: [], notices: [], createdAt: ctx.today, resolutionId: p.resolutionId || null,
+        issueDate: ctx.today, dueDate, description: `Special levy — ${purpose}`,
+        payments: [], notices: [], createdAt: ctx.today, resolutionId: m.id,
+        urgent: urgent ? str(p.urgentReason, 300) : undefined,
       });
     });
-    return { summary: `Raised special levy of ${(total / 100).toFixed(2)} across ${oc.lots.length} lots` };
+    markUsed(m, `special levy: ${purpose}`, batchId);
+    return { summary: `Raised special levy of ${fmtMoney(total)} (${basis.replace('_', ' ')} basis)` };
   },
 
   recordPayment(oc, p, ctx) {
     const levy = find(oc.levies, p.levyId, 'Fee');
-    const amountCents = toCents(p.amount);
-    assert(amountCents > 0, 'Payment amount must be positive');
-    assert(amountCents <= outstandingCents(levy), `Payment exceeds the amount owing on this fee (${(outstandingCents(levy) / 100).toFixed(2)}). Record the balance against the next fee.`);
-    const payment = { id: newId('pay'), date: optDate(p.date, 'Payment date') || ctx.today, amountCents, method: str(p.method, 40) || 'bank transfer', ref: str(p.ref, 80) };
+    assert(!levy.voided, 'This fee was voided — record the payment against a current fee');
+    const amountCents = money(p.amount, 'Payment amount', { allowZero: false });
+    assert(amountCents <= outstandingCents(levy), `Payment exceeds the amount owing on this fee (${fmtMoney(outstandingCents(levy))}). Record the balance against the next fee.`);
+    const payment = { id: newId('pay'), date: optDate(p.date, 'Payment date') || ctx.today, amountCents, method: ['bank transfer', 'BPAY', 'cheque', 'cash'].includes(p.method) ? p.method : 'bank transfer', ref: str(p.ref, 80) };
+    assert(payment.date <= ctx.today, 'Payment date cannot be in the future');
     levy.payments.push(payment);
     // mirror into the cash book so statements reconcile
     oc.transactions.push({
@@ -212,23 +340,37 @@ const handlers = {
       payee: lotLabel(oc, levy.lotId), description: levy.description, amountCents, gstCents: oc.profile.gstRegistered ? Math.round(amountCents / 11) : 0,
       ref: payment.ref, levyId: levy.id, paymentId: payment.id,
     });
-    return { summary: `Recorded payment of ${(amountCents / 100).toFixed(2)} from ${lotLabel(oc, levy.lotId)}` };
+    return { summary: `Recorded payment of ${fmtMoney(amountCents)} from ${lotLabel(oc, levy.lotId)}` };
   },
 
   recordNotice(oc, p, ctx) {
     const type = p.type;
     assert(['fee', 'reminder', 'final'].includes(type), 'Unknown notice type');
-    const ids = p.levyIds || [];
+    const ids = [...new Set(p.levyIds || [])];
     assert(ids.length, 'Select at least one fee');
+    const when = optDate(p.date, 'Notice date') || ctx.today;
+    assert(when <= ctx.today, 'A notice cannot be recorded as given in the future');
     for (const id of ids) {
       const levy = find(oc.levies, id, 'Fee');
+      assert(!levy.voided, 'This fee was voided');
+      if (type === 'fee') assert(when >= levy.issueDate || levy.special, `${lotLabel(oc, levy.lotId)}: the fee notice for this instalment is not due to be given until ${levy.issueDate}`);
       if (type === 'final') {
-        const st = levyStatus(oc, levy, ctx.today);
-        assert(st.stage === 'overdue' && st.finalNoticeAvailable, `${lotLabel(oc, levy.lotId)}: a final notice can only be given once the fee is unpaid 28 days after the fee notice (s 32)`);
+        const st = levyStatus(oc, levy, when);
+        assert(st.stage === 'overdue' && st.finalNoticeAvailable, `${lotLabel(oc, levy.lotId)}: a final notice can only be given once a fee notice has been given and the fee is still unpaid 28 days later (s 32)`);
       }
-      levy.notices.push({ type, date: optDate(p.date, 'Notice date') || ctx.today, method: str(p.method, 40) || 'email' });
+      levy.notices.push({ type, date: when, method: str(p.method, 40) || 'email' });
     }
     return { summary: `Recorded ${type} notice for ${ids.length} fee(s)` };
+  },
+
+  /** s 29(3)-(4): decide whether to waive interest in a particular case; reported to the AGM. */
+  decideInterestWaiver(oc, p, ctx) {
+    const levy = find(oc.levies, p.levyId, 'Fee');
+    assert(['waive', 'not_waive'].includes(p.decision), 'Decision must be waive or not_waive');
+    const reason = str(p.reason, 500);
+    assert(reason, 'Record the reasons — they must be reported to the AGM (s 29(4))');
+    levy.interestWaiver = { decision: p.decision, reason, at: ctx.today };
+    return { summary: `Interest ${p.decision === 'waive' ? 'waived' : 'not waived'} for ${lotLabel(oc, levy.lotId)}` };
   },
 
   voidLevy(oc, p, ctx) {
@@ -240,31 +382,35 @@ const handlers = {
   },
 
   // ------------------------------------------------------------ cash book
-  addTransaction(oc, p) {
+  addTransaction(oc, p, ctx) {
     const type = p.type === 'income' ? 'income' : 'expense';
-    const amountCents = toCents(p.amount);
-    assert(amountCents > 0, 'Amount must be positive');
+    const amountCents = money(p.amount, 'Amount', { allowZero: false });
     const tx = {
       id: newId('tx'), date: date(p.date, 'Date'), type, fund: p.fund === 'maintenance' ? 'maintenance' : 'admin',
       category: str(p.category, 80) || (type === 'income' ? 'Other income' : 'Other expense'), payee: str(p.payee, 120),
-      description: str(p.description, 300), amountCents, gstCents: toCents(p.gst), ref: str(p.ref, 80),
+      description: str(p.description, 300), amountCents, gstCents: money(p.gst, 'GST'), ref: str(p.ref, 80),
       invoiceNo: str(p.invoiceNo, 60), approval: str(p.approval, 200), resolutionId: p.resolutionId || null, documentId: p.documentId || null,
     };
-    assert(tx.gstCents <= amountCents, 'GST cannot exceed the amount');
+    assert(tx.gstCents <= Math.ceil(amountCents / 11), 'GST cannot be more than 1/11 of a GST-inclusive amount');
     if (type === 'expense' && tx.invoiceNo) {
       const dup = oc.transactions.find((t) => t.type === 'expense' && t.payee === tx.payee && t.invoiceNo === tx.invoiceNo);
       assert(!dup, `Invoice ${tx.invoiceNo} from ${tx.payee} is already recorded (${dup?.date})`);
     }
+    if (tx.resolutionId) {
+      const m = find(oc.motions, tx.resolutionId, 'Resolution');
+      assert(inForce(m, ctx.today), `“${m.title}” is not in force`);
+    }
     if (type === 'expense') assert(tx.approval || tx.resolutionId, 'Record who approved this payment (or link the resolution) — an individual owner, including the chairperson, has no authority to spend OC money alone.');
     oc.transactions.push(tx);
-    return { summary: `Recorded ${type} ${(amountCents / 100).toFixed(2)} — ${tx.category}`, id: tx.id };
+    return { summary: `Recorded ${type} ${fmtMoney(amountCents)} — ${tx.category}`, id: tx.id };
   },
 
   deleteTransaction(oc, p) {
     const tx = find(oc.transactions, p.id, 'Transaction');
     assert(!tx.levyId, 'This entry came from a levy payment — reverse the payment instead');
+    assert(!tx.certificateId, 'This entry came from a certificate fee');
     oc.transactions = oc.transactions.filter((t) => t.id !== tx.id);
-    return { summary: `Deleted ${tx.type} ${(tx.amountCents / 100).toFixed(2)} (${tx.date})` };
+    return { summary: `Deleted ${tx.type} ${fmtMoney(tx.amountCents)} (${tx.date})` };
   },
 
   reversePayment(oc, p) {
@@ -272,7 +418,7 @@ const handlers = {
     const pay = find(levy.payments, p.paymentId, 'Payment');
     levy.payments = levy.payments.filter((x) => x.id !== pay.id);
     oc.transactions = oc.transactions.filter((t) => t.paymentId !== pay.id);
-    return { summary: `Reversed payment ${(pay.amountCents / 100).toFixed(2)} for ${lotLabel(oc, levy.lotId)}` };
+    return { summary: `Reversed payment ${fmtMoney(pay.amountCents)} for ${lotLabel(oc, levy.lotId)}` };
   },
 
   // ------------------------------------------------------------ meetings & votes
@@ -282,9 +428,7 @@ const handlers = {
       id: newId('mtg'), type, date: date(p.date, 'Meeting date'), time: str(p.time, 10) || '18:30',
       location: str(p.location, 200) || 'Online (video call)', status: 'draft', agenda: [], attendance: [], minutes: '', createdAt: ctx.today,
     };
-    if (type === 'AGM') {
-      m.agenda = standardAgmAgenda(oc).map((title) => ({ id: newId('ag'), title, kind: 'standard' }));
-    }
+    if (type === 'AGM') m.agenda = standardAgmAgenda(oc, m.date).map((title) => ({ id: newId('ag'), title, kind: 'standard' }));
     oc.meetings.push(m);
     const warn = type !== 'Committee' && m.date < addDays(ctx.today, STATUTORY.agmNoticeDays)
       ? ` Warning: less than ${STATUTORY.agmNoticeDays} days away — notice must be given at least 14 days before (s 72/76).` : '';
@@ -293,19 +437,30 @@ const handlers = {
 
   updateMeeting(oc, p) {
     const m = find(oc.meetings, p.id, 'Meeting');
+    assert(m.status === 'draft' || !('date' in p), 'The notice has been sent — to change the date, give a fresh notice');
     if ('date' in p) m.date = date(p.date, 'Meeting date');
     for (const k of ['time', 'location']) if (k in p) m[k] = str(p[k], 200);
-    if ('minutes' in p) m.minutes = str(p.minutes, 20000);
-    if (p.agenda) m.agenda = p.agenda.map((a) => ({ id: a.id || newId('ag'), title: str(a.title, 300), kind: a.kind || 'custom', motionId: a.motionId || null }));
+    if (p.agenda) {
+      const motionItems = m.agenda.filter((a) => a.motionId);
+      const custom = p.agenda.slice(0, 60).filter((a) => !a.motionId).map((a) => ({ id: newId('ag'), title: str(a.title, 300), kind: a.kind === 'standard' ? 'standard' : 'custom' })).filter((a) => a.title);
+      m.agenda = [...custom, ...motionItems];
+    }
     return { summary: `Updated ${m.type} ${m.date}` };
   },
 
   sendMeetingNotice(oc, p, ctx) {
     const m = find(oc.meetings, p.id, 'Meeting');
+    assert(m.status === 'draft', 'Notice already recorded');
     const sent = optDate(p.date, 'Notice date') || ctx.today;
+    assert(sent <= ctx.today, 'A notice cannot be recorded as given in the future');
     const gap = Math.round((Date.parse(m.date) - Date.parse(sent)) / 86400000);
     if (m.type !== 'Committee' && tierOf(oc) !== 5) {
       assert(gap >= STATUTORY.agmNoticeDays, `Notice must be given at least ${STATUTORY.agmNoticeDays} days before the meeting (s 72/76). Move the meeting to ${addDays(sent, STATUTORY.agmNoticeDays)} or later.`);
+    }
+    if (m.type === 'AGM' && tierOf(oc) !== 5) {
+      const fy = currentFy(oc, m.date);
+      const next = financialYear(addDays(fy.end, 1), oc.settings.fyEnd);
+      assert(budgetFor(oc, fy.label) || budgetFor(oc, next.label), 'The AGM notice must include the proposed annual budget (s 72(2)(e)). Prepare a draft budget in Money → Budget first.');
     }
     m.status = 'notice_sent';
     m.noticeSentAt = sent;
@@ -315,30 +470,50 @@ const handlers = {
 
   recordMeetingHeld(oc, p, ctx) {
     const m = find(oc.meetings, p.id, 'Meeting');
+    const formal = m.type !== 'Committee' && tierOf(oc) !== 5;
+    assert(m.status === 'notice_sent' || (!formal && m.status === 'draft'), 'Record the notice as sent before recording the meeting as held (s 72/76)');
+    const heldDate = date(p.heldDate || m.date, 'Meeting date');
+    assert(heldDate <= ctx.today, 'A meeting cannot be recorded as held before the day it happens');
+    if (formal) assert(heldDate >= addDays(m.noticeSentAt, STATUTORY.agmNoticeDays), `The meeting can only be held at least 14 days after the notice (${m.noticeSentAt}) — s 72/76`);
+
+    const occupiableCount = oc.lots.filter((l) => l.occupiable !== false).length;
+    const proxyUse = new Map(); // proxy holder -> lots represented (s 89D)
     const attendance = (p.attendance || []).filter((a) => a.mode && a.mode !== 'absent').map((a) => {
-      find(oc.lots, a.lotId, 'Lot');
-      return { lotId: a.lotId, mode: a.mode === 'proxy' ? 'proxy' : 'person', proxyName: str(a.proxyName, 120) };
+      const lot = find(oc.lots, a.lotId, 'Lot');
+      if (a.mode !== 'proxy') return { lotId: lot.id, mode: 'person' };
+      const px = find(oc.proxies, a.proxyId, 'Proxy');
+      assert(px.lotId === lot.id, `That proxy was not given by the owner of ${lotLabel(oc, lot.id)}`);
+      assert(proxyValidAt(px, heldDate, 'meeting'), `${lotLabel(oc, lot.id)}: the proxy for ${px.proxyName} is not valid for this meeting — it takes effect from the first meeting after it was delivered to the secretary and lapses after 12 months (s 89C)`);
+      if (px.proxyLotId) assert(!inArrearsForVote(oc, px.proxyLotId, heldDate) || tierOf(oc) === 5, `${px.proxyName} is a lot owner in arrears and cannot vote as a proxy (s 89C(10))`);
+      const key = px.proxyName.toLowerCase();
+      proxyUse.set(key, [...(proxyUse.get(key) || []), { lot: lot.id, family: px.family }]);
+      return { lotId: lot.id, mode: 'proxy', proxyId: px.id, proxyName: px.proxyName };
     });
+    if (occupiableCount <= 20) {
+      for (const [name, uses] of proxyUse) {
+        assert(uses.length <= 1 || uses.every((u) => u.family), `${name} cannot be proxy for more than one lot owner in an OC of 20 or fewer occupiable lots (s 89D), unless they are family members`);
+      }
+    }
     const q = quorum(oc, attendance.map((a) => a.lotId));
     m.attendance = attendance;
     m.quorumMet = q.met;
     m.status = 'held';
-    m.heldAt = m.date <= ctx.today ? m.date : ctx.today;
-    m.chairLotId = p.chairLotId || null;
-    // Decide every open motion attached to this meeting.
+    m.date = heldDate;
+    m.heldAt = heldDate;
+    m.chairLotId = p.chairLotId ? find(oc.lots, p.chairLotId, 'Lot').id : null;
     const presentIds = new Set(attendance.map((a) => a.lotId));
     for (const mo of oc.motions.filter((x) => x.meetingId === m.id && x.status === 'open')) {
       // Only lots present in person or by proxy can vote at a meeting.
       mo.votes = mo.votes.filter((v) => presentIds.has(v.lotId));
-      mo.decidedAt = m.heldAt;
-      const r = tally(oc, mo, { present: attendance.map((a) => a.lotId), today: m.heldAt });
+      mo.decidedAt = heldDate;
+      const r = tally(oc, mo, { present: [...presentIds], today: heldDate });
       mo.status = r.result;
       mo.rule = r.rule;
       mo.tally = { for: r.forCount, against: r.againstCount, abstain: r.abstain };
       mo.effectiveFrom = r.effectiveFrom || null;
       mo.warnings = r.warnings;
     }
-    return { summary: `${m.type} held — quorum ${q.met ? 'met' : 'NOT met (resolutions are interim, s 78)'}` };
+    return { summary: `${m.type} held ${heldDate} — quorum ${q.met ? 'met' : 'NOT met (resolutions are interim, s 78)'}` };
   },
 
   recordMinutes(oc, p, ctx) {
@@ -355,10 +530,12 @@ const handlers = {
     const via = p.via === 'ballot' ? 'ballot' : 'meeting';
     const mo = {
       id: newId('mot'), title: str(p.title, 200), text: str(p.text, 5000), type, via,
-      category: str(p.category, 40) || 'general', amountCents: p.amount ? toCents(p.amount) : 0,
+      category: MOTION_CATEGORIES.includes(p.category) ? p.category : 'general',
+      amountCents: p.amount ? money(p.amount) : 0, rate: p.rate ? Number(p.rate) : undefined,
       votes: [], status: 'open', createdAt: ctx.today, proposedBy: str(p.proposedBy, 120),
     };
     assert(mo.title, 'Motion title is required');
+    assert(!PLACEHOLDER.test(`${mo.title} ${mo.text}`), 'Fill in the blanks (____) in the motion before it goes to owners');
     if (via === 'meeting') {
       const m = find(oc.meetings, p.meetingId, 'Meeting');
       assert(m.status === 'draft' || (m.status === 'notice_sent' && type === 'ordinary'), 'Special and unanimous resolutions must be in the meeting notice (s 72(2)(c)) — add them before the notice is sent.');
@@ -367,6 +544,7 @@ const handlers = {
     } else {
       const noticeDate = optDate(p.noticeDate, 'Notice date') || ctx.today;
       const closing = date(p.closingDate || addDays(noticeDate, STATUTORY.ballotNoticeDays), 'Closing date');
+      assert(closing > noticeDate, 'Closing date must be after the notice date');
       if (!p.urgent && tierOf(oc) !== 5) assert(closing >= addDays(noticeDate, STATUTORY.ballotNoticeDays), 'Ballot closing date must be at least 14 days after the notice (s 85) unless the matter is urgent');
       mo.ballot = { noticeDate, closingDate: closing, urgent: Boolean(p.urgent) };
     }
@@ -378,26 +556,73 @@ const handlers = {
     const mo = find(oc.motions, p.motionId, 'Motion');
     assert(mo.status === 'open', 'Voting on this motion has closed');
     const lot = find(oc.lots, p.lotId, 'Lot');
-    if (ctx.role !== 'admin') assert(ctx.lotId === lot.id, 'You can only vote for your own lot');
-    if (mo.via === 'ballot') assert(ctx.today <= mo.ballot.closingDate, 'The ballot has closed');
     assert(['for', 'against', 'abstain'].includes(p.vote), 'Vote must be for, against or abstain');
+    const vote = { lotId: lot.id, vote: p.vote, at: ctx.today, recordedBy: ctx.role };
+    if (mo.via === 'meeting') {
+      // Votes at a meeting are recorded by the secretary at (or after) the meeting.
+      const m = find(oc.meetings, mo.meetingId, 'Meeting');
+      assert(ctx.role === 'admin', 'Votes at a meeting are cast at the meeting and recorded by the secretary');
+      assert(m.status !== 'draft' || tierOf(oc) === 5 || m.type === 'Committee', 'Send the meeting notice before recording votes');
+      assert(ctx.today >= m.date, `Votes can only be recorded at or after the meeting (${m.date})`);
+    } else {
+      assert(ctx.today >= mo.ballot.noticeDate, 'The ballot has not opened yet');
+      assert(ctx.today <= mo.ballot.closingDate, 'The ballot has closed');
+      if (ctx.lotId !== lot.id) {
+        assert(ctx.role === 'admin', 'You can only vote for your own lot');
+        // An administrator may only enter another lot's ballot vote from a returned
+        // ballot paper or under a valid ballot proxy — never on their own say-so.
+        if (p.proxyId) {
+          const px = find(oc.proxies, p.proxyId, 'Proxy');
+          assert(px.lotId === lot.id && proxyValidAt(px, ctx.today, 'ballot'), 'That proxy does not authorise ballot votes for this lot (s 89C)');
+          vote.proxyId = px.id;
+        } else {
+          const evidence = str(p.evidence, 200);
+          assert(evidence, `Recording a vote for ${lotLabel(oc, lot.id)} needs evidence — e.g. "Signed ballot paper received 3 Dec" — or a ballot proxy`);
+          vote.evidence = evidence;
+        }
+      }
+    }
     mo.votes = mo.votes.filter((v) => v.lotId !== lot.id);
-    mo.votes.push({ lotId: lot.id, vote: p.vote, by: ctx.actor?.email || 'admin', proxy: str(p.proxy, 120), at: ctx.today });
+    mo.votes.push(vote);
     return { summary: `Vote recorded for Lot ${lot.number} on “${mo.title}”` };
   },
 
   closeBallot(oc, p, ctx) {
     const mo = find(oc.motions, p.motionId, 'Motion');
     assert(mo.via === 'ballot' && mo.status === 'open', 'Not an open ballot');
-    const allVoted = mo.votes.length === oc.lots.length;
-    assert(allVoted || ctx.today >= mo.ballot.closingDate || p.force, `The ballot closes on ${mo.ballot.closingDate}; every lot has not voted yet`);
+    const allVoted = new Set(mo.votes.map((v) => v.lotId)).size === oc.lots.length;
+    assert(allVoted || ctx.today > mo.ballot.closingDate, `The ballot closes on ${mo.ballot.closingDate}; it can only be counted early once every lot has voted`);
     mo.decidedAt = ctx.today;
     const r = tally(oc, mo, { today: ctx.today });
-    mo.status = r.result === 'interim_special' ? 'failed' : r.result;
+    mo.status = r.result; // interim_special stays interim_special (s 97(1) applies to ballots)
     mo.rule = r.rule;
     mo.tally = { for: r.forCount, against: r.againstCount, abstain: r.abstain };
+    mo.effectiveFrom = r.effectiveFrom || null;
     mo.warnings = r.warnings;
-    return { summary: `Ballot “${mo.title}”: ${mo.status}` };
+    return { summary: `Ballot “${mo.title}”: ${mo.status.replace('_', ' ')}` };
+  },
+
+  /** s 97(5): a petition to the secretary by owners holding > 25% of total votes stops an interim special resolution. */
+  recordPetition(oc, p, ctx) {
+    const mo = find(oc.motions, p.motionId, 'Motion');
+    assert(mo.status === 'interim_special', 'Only interim special resolutions can be petitioned against (s 97)');
+    const received = optDate(p.receivedAt, 'Date received') || ctx.today;
+    assert(received < mo.effectiveFrom, 'The petition must reach the secretary within 29 days of the resolution');
+    const lotIds = [...new Set(p.lotIds || [])].map((id) => find(oc.lots, id, 'Lot').id);
+    const upheld = lotIds.length > oc.lots.length * 0.25;
+    mo.petition = { receivedAt: received, lotIds, upheld };
+    if (upheld) mo.status = 'lapsed';
+    return { summary: `Petition against “${mo.title}” recorded — ${upheld ? 'more than 25% of votes: the resolution does not take effect' : 'not more than 25% of votes: no effect'}` };
+  },
+
+  /** s 78(4)(b)-(c): notice of a special general meeting within 29 days suspends an interim resolution. */
+  recordInterimChallenge(oc, p, ctx) {
+    const mo = find(oc.motions, p.motionId, 'Motion');
+    assert(mo.status === 'interim', 'Only interim resolutions (no quorum) can be challenged this way');
+    const noticeAt = optDate(p.noticeAt, 'SGM notice date') || ctx.today;
+    assert(noticeAt < mo.effectiveFrom, 'The special general meeting must be called within 29 days of the resolution');
+    mo.challenged = { noticeAt, meetingId: p.meetingId || null };
+    return { summary: `Interim resolution “${mo.title}” referred to a special general meeting` };
   },
 
   withdrawMotion(oc, p) {
@@ -408,27 +633,55 @@ const handlers = {
     return { summary: `Withdrew “${mo.title}”` };
   },
 
+  // ------------------------------------------------------------ proxies (s 89C)
+  registerProxy(oc, p, ctx) {
+    const lot = find(oc.lots, p.lotId, 'Lot');
+    const proxyName = str(p.proxyName, 120);
+    assert(proxyName && !/\b(pty|ltd|limited|management|realty|services|inc)\b/i.test(proxyName), 'A proxy must be an individual person, not a company (s 89C(3)(b))');
+    const givenAt = date(p.givenAt || ctx.today, 'Date given');
+    const deliveredAt = date(p.deliveredAt || ctx.today, 'Date delivered to the secretary');
+    assert(deliveredAt >= givenAt && deliveredAt <= ctx.today, 'Delivery date must be on or after the date given, and not in the future');
+    const lapse = addMonths(givenAt, STATUTORY.proxyLapseMonths);
+    const expiresAt = p.expiresAt ? date(p.expiresAt, 'Expiry date') : lapse;
+    const capacities = ['meeting', 'ballot'].filter((c) => (p.capacities || ['meeting', 'ballot']).includes(c));
+    assert(capacities.length, 'Choose whether the proxy covers meetings, ballots or both');
+    const px = {
+      id: newId('pxy'), lotId: lot.id, proxyName, proxyLotId: p.proxyLotId ? find(oc.lots, p.proxyLotId, 'Lot').id : null,
+      family: Boolean(p.family), capacities, givenAt, deliveredAt, expiresAt: expiresAt < lapse ? expiresAt : lapse,
+      instructions: str(p.instructions, 1000), formConfirmed: Boolean(p.formConfirmed),
+    };
+    assert(px.formConfirmed, 'Confirm the proxy is in the prescribed form and signed by the lot owner (s 89C(3)(a))');
+    oc.proxies.push(px);
+    return { summary: `Proxy registered for ${lotLabel(oc, lot.id)} (to ${px.expiresAt})`, id: px.id };
+  },
+
+  revokeProxy(oc, p, ctx) {
+    const px = find(oc.proxies, p.id, 'Proxy');
+    px.revokedAt = ctx.today;
+    return { summary: `Proxy for ${lotLabel(oc, px.lotId)} revoked` };
+  },
+
   // ------------------------------------------------------------ insurance
   upsertInsurance(oc, p) {
     const data = {
       kind: ['building', 'public_liability', 'office_bearers', 'fidelity', 'other'].includes(p.kind) ? p.kind : 'building',
       insurer: str(p.insurer, 120), policyNo: str(p.policyNo, 60), broker: str(p.broker, 120),
       from: date(p.from, 'Start date'), to: date(p.to, 'End date'),
-      sumInsuredCents: toCents(p.sumInsured), premiumCents: toCents(p.premium),
+      sumInsuredCents: money(p.sumInsured, 'Sum insured'), premiumCents: money(p.premium, 'Premium'),
       premiumDue: optDate(p.premiumDue, 'Premium due'), premiumPaidDate: optDate(p.premiumPaidDate, 'Premium paid'),
-      excessCents: toCents(p.excess), certificateDocId: p.certificateDocId || null, notes: str(p.notes, 500),
+      excessCents: money(p.excess, 'Excess'), certificateDocId: p.certificateDocId || null, notes: str(p.notes, 500),
+      coversAllLots: Boolean(p.coversAllLots),
     };
     assert(data.to > data.from, 'Policy end must be after its start');
     if (data.kind === 'public_liability') assert(data.sumInsuredCents >= STATUTORY.publicLiabilityMinCents || p.acknowledgeBelowMinimum, 'Public liability cover must be at least $20,000,000 (Regulations). Tick to acknowledge if recording a non-compliant policy.');
-    if (p.id) { Object.assign(find(oc.insurance, p.id, 'Policy'), data); return { summary: `Updated ${data.kind} policy ${data.policyNo}` }; }
+    if (p.id) { Object.assign(find(oc.insurance, p.id, 'Policy'), data); return { summary: `Updated ${data.kind.replace('_', ' ')} policy ${data.policyNo}` }; }
     const pol = { id: newId('ins'), ...data };
     oc.insurance.push(pol);
     return { summary: `Recorded ${data.kind.replace('_', ' ')} policy ${data.policyNo} (${data.from} → ${data.to})`, id: pol.id };
   },
 
   addValuation(oc, p) {
-    const v = { id: newId('val'), date: date(p.date, 'Valuation date'), valuer: str(p.valuer, 120), amountCents: toCents(p.amount), documentId: p.documentId || null };
-    assert(v.amountCents > 0, 'Valuation amount is required');
+    const v = { id: newId('val'), date: date(p.date, 'Valuation date'), valuer: str(p.valuer, 120), amountCents: money(p.amount, 'Valuation', { allowZero: false }), documentId: p.documentId || null };
     oc.valuations.push(v);
     return { summary: `Recorded valuation ${v.date}` };
   },
@@ -438,9 +691,14 @@ const handlers = {
     const w = {
       id: newId('wo'), title: str(p.title, 160), description: str(p.description, 3000), location: str(p.location, 120),
       priority: ['urgent', 'high', 'normal', 'low'].includes(p.priority) ? p.priority : 'normal', status: 'reported',
-      reportedAt: ctx.today, reportedBy: ctx.actor?.email || '', reportedLotId: p.lotId || ctx.lotId || null, quotes: [], log: [{ at: ctx.today, note: 'Reported' }],
+      reportedAt: ctx.today, reportedBy: ctx.actor?.userId || ctx.actor?.email || '', reportedLotId: actingLot(oc, ctx, p.lotId),
+      quotes: [], log: [{ at: ctx.today, note: 'Reported' }],
     };
     assert(w.title, 'Describe the problem');
+    if (ctx.role !== 'admin') {
+      const open = oc.maintenance.filter((x) => x.reportedBy === w.reportedBy && x.reportedAt === ctx.today).length;
+      assert(open < 10, 'You have reported 10 problems today — please contact your secretary');
+    }
     oc.maintenance.push(w);
     return { summary: `Repair request: ${w.title}`, id: w.id };
   },
@@ -448,52 +706,63 @@ const handlers = {
   updateMaintenance(oc, p, ctx) {
     const w = find(oc.maintenance, p.id, 'Repair');
     if (p.quote) {
-      w.quotes.push({ id: newId('q'), supplier: str(p.quote.supplier, 120), amountCents: toCents(p.quote.amount), documentId: p.quote.documentId || null, at: ctx.today });
+      assert(w.quotes.length < 20, 'Too many quotes on one job');
+      w.quotes.push({ id: newId('q'), supplier: str(p.quote.supplier, 120), amountCents: money(p.quote.amount, 'Quote', { allowZero: false }), documentId: p.quote.documentId || null, at: ctx.today });
       if (w.status === 'reported') w.status = 'quoting';
     }
     if (p.status) {
       assert(['reported', 'quoting', 'approved', 'in_progress', 'done', 'cancelled'].includes(p.status), 'Unknown status');
       if (p.status === 'approved') {
-        assert(p.approval || p.resolutionId, 'Record who approved the work (OC resolution or committee decision)');
+        assert(p.approval || p.resolutionId, 'Record who approved the work (OC resolution or committee decision within a delegation)');
+        if (p.resolutionId) {
+          const m = requireResolution(oc, p.resolutionId, { purposes: ['expenditure', 'budget'], today: ctx.today, singleUse: false, what: 'Approving the works' });
+          w.resolutionId = m.id;
+        }
         w.approval = str(p.approval, 200);
-        w.resolutionId = p.resolutionId || null;
-        w.approvedQuoteId = p.quoteId || null;
+        w.approvedQuoteId = p.quoteId && w.quotes.some((q) => q.id === p.quoteId) ? p.quoteId : null;
       }
       if (p.status === 'done') w.completedAt = ctx.today;
       w.status = p.status;
     }
     if (p.note) w.log.push({ at: ctx.today, note: str(p.note, 500) });
     else if (p.status) w.log.push({ at: ctx.today, note: `Status → ${p.status}` });
+    w.log = w.log.slice(-100);
     return { summary: `Updated repair “${w.title}”` };
   },
 
-  // ------------------------------------------------------------ certificates
+  // ------------------------------------------------------------ certificates (s 151)
   addCertificateRequest(oc, p, ctx) {
     const turnaround = CERT_FEES[p.turnaround] ? p.turnaround : 'standard';
-    const cap = feeCapCents(CERT_FEES[turnaround].units, oc.settings.feeUnit.value);
-    const fee = p.fee === undefined || p.fee === '' ? cap : toCents(p.fee);
-    assert(fee <= cap, `The fee cannot exceed the statutory maximum of $${(cap / 100).toFixed(2)} for ${CERT_FEES[turnaround].label} (Regs 2018)`);
+    const additional = Boolean(p.additional);
+    const units = additional ? CERT_FEES[turnaround].additionalUnits : CERT_FEES[turnaround].units;
+    const cap = feeCapCents(units, oc.settings.feeUnit.value);
+    const fee = p.fee === undefined || p.fee === '' ? cap : money(p.fee, 'Fee');
+    assert(fee <= cap, `The fee cannot exceed the statutory maximum of ${fmtMoney(cap)} for ${additional ? 'an additional certificate, ' : ''}${CERT_FEES[turnaround].label} (Regs 2018)`);
     const lot = find(oc.lots, p.lotId, 'Lot');
     const c = {
       id: newId('cert'), lotId: lot.id, applicant: str(p.applicant, 160), applicantEmail: str(p.applicantEmail, 200),
-      requestedAt: optDate(p.requestedAt, 'Request date') || ctx.today, turnaround, feeCents: fee,
+      requestedAt: optDate(p.requestedAt, 'Request date') || ctx.today, turnaround, additional, feeCents: fee,
       feePaidAt: optDate(p.feePaidAt, 'Fee paid date'), issuedAt: '',
     };
     assert(c.applicant, 'Applicant name is required');
     oc.certificates.push(c);
-    return { summary: `Certificate request for Lot ${lot.number} from ${c.applicant}`, id: c.id };
+    return { summary: `Certificate request for Lot ${lot.number}`, id: c.id };
   },
 
   updateCertificate(oc, p, ctx) {
     const c = find(oc.certificates, p.id, 'Certificate');
-    if (p.feePaidAt !== undefined) c.feePaidAt = optDate(p.feePaidAt, 'Fee paid date');
+    if (p.feePaidAt !== undefined) {
+      assert(!c.issuedAt, 'Certificate already issued');
+      c.feePaidAt = optDate(p.feePaidAt, 'Fee paid date');
+    }
     if (p.issue) {
+      assert(!c.issuedAt, `This certificate was already issued on ${c.issuedAt}`);
       assert(c.feePaidAt, 'Record the fee as paid before issuing (the 10-business-day clock starts on payment)');
       c.issuedAt = optDate(p.issuedAt, 'Issue date') || ctx.today;
-      if (c.feeCents > 0) {
+      if (c.feeCents > 0 && !oc.transactions.some((t) => t.certificateId === c.id)) {
         oc.transactions.push({
           id: newId('tx'), date: c.feePaidAt, type: 'income', fund: 'admin', category: 'Certificate fees',
-          payee: c.applicant, description: `OC certificate ${lotLabel(oc, c.lotId)}`, amountCents: c.feeCents, gstCents: 0, ref: c.id,
+          payee: 'Certificate applicant', description: `OC certificate ${lotLabel(oc, c.lotId)}`, amountCents: c.feeCents, gstCents: 0, ref: c.id, certificateId: c.id,
         });
       }
     }
@@ -504,20 +773,25 @@ const handlers = {
   raiseDispute(oc, p, ctx) {
     const d = {
       id: newId('dsp'), subject: str(p.subject, 160), description: str(p.description, 3000),
-      raisedByLotId: p.raisedByLotId || ctx.lotId || null, againstLotId: p.againstLotId || null,
+      raisedByLotId: actingLot(oc, ctx, p.raisedByLotId), againstLotId: p.againstLotId ? find(oc.lots, p.againstLotId, 'Lot').id : null,
       kind: ['rules', 'fees', 'common_property', 'other'].includes(p.kind) ? p.kind : 'rules',
-      stage: 'complaint', raisedAt: ctx.today, nextStepDue: addDays(ctx.today, 14),
+      stage: 'complaint', raisedAt: ctx.today, nextStepDue: addDays(ctx.today, 14), raisedBy: ctx.actor?.userId || '',
       events: [{ at: ctx.today, stage: 'complaint', note: 'Complaint lodged with the OC' }],
     };
     assert(d.subject, 'Subject is required');
+    if (ctx.role !== 'admin') {
+      assert(oc.disputes.filter((x) => x.raisedBy === d.raisedBy && x.raisedAt === ctx.today).length < 5, 'Too many complaints today — please contact your secretary');
+    }
     oc.disputes.push(d);
-    return { summary: `Dispute raised: ${d.subject}`, id: d.id };
+    return { summary: 'A complaint was lodged', id: d.id, private: true };
   },
 
   advanceDispute(oc, p, ctx) {
     const d = find(oc.disputes, p.id, 'Dispute');
     const stages = {
-      meeting: 14, // model rule 6: parties meet within 14 days
+      meeting: 14, // model rule 6: the parties meet within 14 working days
+      decision: 14, // s 153: the OC decides whether to act
+      no_action: null, // s 154 notice of decision not to take action
       notice_to_rectify: 28, // s 155: at least 28 days to rectify
       final_notice: 28, // s 157
       cav: 30,
@@ -525,16 +799,21 @@ const handlers = {
       resolved: null,
       withdrawn: null,
     };
-    assert(p.stage in stages, 'Unknown stage');
+    assert(Object.hasOwn(stages, p.stage), 'Unknown stage');
+    if (['notice_to_rectify', 'final_notice', 'vcat'].includes(p.stage)) {
+      assert(d.events.some((e) => e.stage === 'meeting'), 'Complete the grievance procedure (the parties meet) before taking enforcement action (s 153(3))');
+    }
+    if (p.stage === 'final_notice') assert(d.events.some((e) => e.stage === 'notice_to_rectify'), 'A final notice follows an unrectified notice to rectify (s 157)');
     d.stage = p.stage;
     d.nextStepDue = stages[p.stage] ? addDays(ctx.today, stages[p.stage]) : null;
     d.events.push({ at: ctx.today, stage: p.stage, note: str(p.note, 1000) });
-    return { summary: `Dispute “${d.subject}” → ${p.stage.replace(/_/g, ' ')}` };
+    d.events = d.events.slice(-100);
+    return { summary: `A complaint moved to: ${p.stage.replace(/_/g, ' ')}`, private: true };
   },
 
   // ------------------------------------------------------------ register extras
   addContract(oc, p) {
-    const c = { id: newId('con'), supplier: str(p.supplier, 120), service: str(p.service, 200), start: optDate(p.start), end: optDate(p.end), amountCents: toCents(p.amount), documentId: p.documentId || null };
+    const c = { id: newId('con'), supplier: str(p.supplier, 120), service: str(p.service, 200), start: optDate(p.start), end: optDate(p.end), amountCents: money(p.amount), documentId: p.documentId || null, affectsCommonProperty: p.affectsCommonProperty !== false };
     assert(c.supplier, 'Supplier is required');
     oc.contracts.push(c);
     return { summary: `Recorded contract with ${c.supplier}` };
@@ -542,6 +821,7 @@ const handlers = {
 
   addOrderNotice(oc, p) {
     const n = { id: newId('ord'), date: date(p.date), issuer: str(p.issuer, 120), description: str(p.description, 1000), status: str(p.status, 40) || 'open' };
+    assert(n.issuer, 'Who issued it?');
     oc.ordersNotices.push(n);
     return { summary: `Recorded notice/order from ${n.issuer}` };
   },
@@ -549,11 +829,13 @@ const handlers = {
   // ------------------------------------------------------------ documents
   addDocument(oc, p, ctx) {
     const d = {
-      id: p.id || newId('doc'), title: str(p.title, 200), category: str(p.category, 60) || 'Other', date: optDate(p.date) || ctx.today,
-      fileId: p.fileId || null, fileName: str(p.fileName, 200), size: Number(p.size) || 0, mime: str(p.mime, 100), url: str(p.url, 500),
-      uploadedBy: ctx.actor?.email || '', uploadedAt: ctx.today,
+      id: newId('doc'), title: str(p.title, 200), category: str(p.category, 60) || 'Other', date: optDate(p.date) || ctx.today,
+      fileId: typeof p.fileId === 'string' && /^file_[\w]+$/.test(p.fileId) ? p.fileId : null, fileName: str(p.fileName, 200),
+      size: Math.max(0, Number(p.size) || 0), mime: str(p.mime, 100), url: safeUrl(p.url),
+      uploadedBy: ctx.actor?.userId || '', uploadedAt: ctx.today,
     };
     assert(d.title, 'Document title is required');
+    if (d.fileId) assert(!oc.documents.some((x) => x.fileId === d.fileId), 'That file is already in the vault');
     oc.documents.push(d);
     return { summary: `Added document “${d.title}”`, id: d.id };
   },
@@ -567,19 +849,22 @@ const handlers = {
 
   // ------------------------------------------------------------ obligations & tasks
   completeObligation(oc, p, ctx) {
-    assert(str(p.key), 'Obligation key required');
+    const key = str(p.key, 200);
+    assert(/^[\w.:-]{1,200}$/.test(key) && !['__proto__', 'constructor', 'prototype'].includes(key), 'Invalid obligation key');
     assert(str(p.note), 'Add a short note of what was done (evidence for the record)');
-    oc.completions[p.key] = { at: ctx.today, by: ctx.actor?.email || '', note: str(p.note, 500), documentId: p.documentId || null };
-    return { summary: `Marked done: ${p.title || p.key}` };
+    oc.completions[key] = { at: ctx.today, by: ctx.actor?.userId || '', note: str(p.note, 500), documentId: p.documentId || null };
+    return { summary: `Marked done: ${str(p.title, 200) || key}` };
   },
 
   reopenObligation(oc, p) {
-    delete oc.completions[p.key];
-    return { summary: `Reopened: ${p.key}` };
+    const key = str(p.key, 200);
+    assert(Object.hasOwn(oc.completions, key), 'Not marked done');
+    delete oc.completions[key];
+    return { summary: `Reopened: ${key}` };
   },
 
   addTask(oc, p, ctx) {
-    const t = { id: newId('task'), title: str(p.title, 200), due: optDate(p.due), note: str(p.note, 500), done: false, createdBy: ctx.actor?.email || '' };
+    const t = { id: newId('task'), title: str(p.title, 200), due: optDate(p.due), note: str(p.note, 500), done: false, createdBy: ctx.actor?.userId || '' };
     assert(t.title, 'Task title is required');
     oc.tasks.push(t);
     return { summary: `Task: ${t.title}` };
@@ -592,32 +877,50 @@ const handlers = {
   },
 
   // ------------------------------------------------------------ members (portal access)
+  /**
+   * Invite someone (or re-issue their invite link). Access is granted only by
+   * accepting the single-use link — never by matching an email address — so
+   * nobody can gain access by signing up with someone else's email.
+   */
   setMember(oc, p, ctx) {
-    const email = str(p.email, 200).toLowerCase();
-    assert(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email), 'A valid email is required');
     const role = p.role === 'admin' ? 'admin' : 'owner';
-    if (p.lotId) find(oc.lots, p.lotId, 'Lot');
-    const existing = oc.members.find((m) => m.email === email);
-    if (existing) {
-      if (existing.role === 'admin' && role !== 'admin') assert(oc.members.filter((m) => m.role === 'admin').length > 1, 'The OC must keep at least one administrator');
-      Object.assign(existing, { role, lotId: p.lotId || null });
-      return { summary: `Updated access for ${email}` };
+    const lotId = p.lotId ? find(oc.lots, p.lotId, 'Lot').id : null;
+    if (p.memberId) {
+      const m = find(oc.members, p.memberId, 'Member');
+      if (m.role === 'admin' && role !== 'admin') assert(oc.members.filter((x) => x.role === 'admin' && x.userId).length > 1, 'The OC must keep at least one administrator');
+      m.role = role;
+      m.lotId = lotId;
+      let token;
+      if (p.reissue && !m.userId) { token = newToken(); m.inviteToken = token; m.inviteExpires = addDays(ctx.today, 14); }
+      return { summary: `Updated a member's access (${role}${lotId ? `, ${lotLabel(oc, lotId)}` : ''})`, inviteToken: token, memberId: m.id };
     }
-    oc.members.push({ email, role, lotId: p.lotId || null, userId: null, invitedAt: ctx.today, joinedAt: '' });
-    return { summary: `Invited ${email} as ${role}`, invited: email };
+    const label = str(p.label || p.email, 120);
+    assert(label, 'Enter a name or email so you can recognise this invitation');
+    assert(oc.members.filter((m) => !m.userId).length < 50, 'Too many pending invitations');
+    const token = newToken();
+    const m = { id: newId('mem'), label, role, lotId, userId: null, invitedAt: ctx.today, joinedAt: '', inviteToken: token, inviteExpires: addDays(ctx.today, 14) };
+    oc.members.push(m);
+    return { summary: `Invited a new ${role}${lotId ? ` for ${lotLabel(oc, lotId)}` : ''}`, inviteToken: token, memberId: m.id };
   },
 
   removeMember(oc, p) {
-    const email = str(p.email).toLowerCase();
-    const m = oc.members.find((x) => x.email === email);
+    const m = oc.members.find((x) => x.id === p.memberId);
     assert(m, 'Member not found');
-    if (m.role === 'admin') assert(oc.members.filter((x) => x.role === 'admin').length > 1, 'The OC must keep at least one administrator');
+    if (m.role === 'admin' && m.userId) assert(oc.members.filter((x) => x.role === 'admin' && x.userId).length > 1, 'The OC must keep at least one administrator');
     oc.members = oc.members.filter((x) => x !== m);
-    return { summary: `Removed access for ${email}`, removed: m };
+    return { summary: 'Removed a member’s access', removed: { userId: m.userId } };
   },
 };
 
-export function standardAgmAgenda(oc) {
+function newToken() {
+  const g = globalThis.crypto;
+  const bytes = new Uint8Array(24);
+  if (g && g.getRandomValues) g.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function standardAgmAgenda(oc, meetingDate = todayIso()) {
   const items = [
     'Confirm quorum and appoint the chair of the meeting',
     'Confirm the minutes of the previous AGM (s 71(2)(i))',
@@ -630,8 +933,10 @@ export function standardAgmAgenda(oc) {
   if (tierOf(oc) <= 3) items.push('Elect the committee (s 71(2)(a))');
   else items.push('Decide whether to elect a committee (optional for tier 4)');
   items.push('Any delegations to the committee or office holders (s 71(2)(g))');
-  if (oc.valuations.length) items.push('Table the valuer’s report, if received since the last general meeting (s 65(3))');
-  if (oc.disputes.length) items.push('Report on disputes dealt with under Part 10 (s 159)');
+  const since = addMonths(meetingDate, -15);
+  if (oc.valuations.some((v) => v.date >= since)) items.push('Table the valuer’s report received since the last general meeting (s 65(3))');
+  if (oc.levies.some((l) => l.interestWaiver && l.interestWaiver.at >= since)) items.push('Report on decisions to waive or not waive interest (s 29(4))');
+  if (oc.disputes.some((d) => d.raisedAt >= since)) items.push('Report on disputes dealt with under Part 10 (s 159)');
   items.push('General business');
   return items;
 }
@@ -643,21 +948,25 @@ export const COMMANDS = Object.keys(handlers);
  * Returns { oc, result } with oc.version incremented and an audit entry appended.
  */
 export function applyCommand(ocIn, command, ctx = {}) {
-  const h = handlers[command?.type];
-  if (!h) throw new OcError(`Unknown action: ${command?.type}`, 'unknown_command');
-  const role = ctx.role || 'admin';
-  if (role !== 'admin' && !OWNER_COMMANDS.has(command.type)) {
+  const type = command?.type;
+  if (typeof type !== 'string' || !Object.hasOwn(handlers, type)) throw new OcError(`Unknown action: ${String(type).slice(0, 40)}`, 'unknown_command');
+  const role = ctx.role === 'admin' ? 'admin' : 'owner';
+  if (role !== 'admin' && !OWNER_COMMANDS.has(type)) {
     throw new OcError('Only the OC administrators (office holders) can do this. Ask your secretary or chairperson.', 'forbidden', 403);
   }
+  const payload = command.payload && typeof command.payload === 'object' ? command.payload : {};
   const today = ctx.today || todayIso();
   const now = ctx.now || new Date().toISOString();
-  const oc = clone(ocIn);
-  const result = h(oc, command.payload || {}, { ...ctx, role, today, now }) || {};
+  const oc = normalizeOc(clone(ocIn));
+  const result = handlers[type](oc, payload, { ...ctx, role, today, now }) || {};
+  for (const [k, max] of Object.entries(LIMITS)) {
+    if (Array.isArray(oc[k]) && oc[k].length > max) throw new OcError(`This owners corporation has reached the limit of ${max} ${k}. Contact support.`, 'limit');
+  }
   oc.version = (oc.version || 0) + 1;
   oc.updatedAt = now;
-  oc.audit.push({ at: now, by: ctx.actor?.email || 'system', type: command.type, summary: result.summary || command.type });
+  oc.audit.push({ at: now, by: ctx.actor?.userId || ctx.actor?.email || 'system', type, summary: result.summary || type, ...(result.private ? { private: true } : {}) });
   if (oc.audit.length > 1000) oc.audit = oc.audit.slice(-1000);
   return { oc, result };
 }
 
-export { lotById };
+export { lotById, inArrears };

@@ -7,7 +7,7 @@ export const onRequestGet = async ({ request, env }) => {
     const id = new URL(request.url).searchParams.get('id');
     const m = await requireMember(request, env, id);
     if (m.response) return m.response;
-    return json({ oc: viewFor(m.oc, m.member), role: m.member.role, lotId: m.member.lotId, email: m.user.email });
+    return json({ oc: viewFor(m.oc, m.member), role: m.member.role, lotId: m.member.lotId, email: m.user.email, userId: m.user.id });
   } catch (err) {
     return errorResponse(err);
   }

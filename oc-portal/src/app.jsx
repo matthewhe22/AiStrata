@@ -182,7 +182,7 @@ function CompliancePage() {
               <span className="grow" />
               {o.completion && <span className="muted small">Marked done {o.completion.at}: {o.completion.note}</span>}
               {o.route && o.route !== 'compliance' && <Button size="sm" onClick={() => go(o.route)}>Open</Button>}
-              {role === 'admin' && o.status !== 'done' && o.status !== 'info' && /^(fs-|audit-|bas-|office-holders|bank-account|register)/.test(o.key) && (
+              {role === 'admin' && o.status !== 'done' && o.status !== 'info' && /^(fs-|audit-|bas-|isr-notice-|first-meeting|bank-account)/.test(o.key) && (
                 <Button size="sm" onClick={() => { setCompleting(o); setNote(''); }}>Mark done</Button>
               )}
               {role === 'admin' && o.completion && <Button size="sm" onClick={() => run('reopenObligation', { key: o.key })}>Reopen</Button>}
@@ -270,11 +270,19 @@ function Shell({ store, session, onSwitch, onSignOut }) {
 
 // ------------------------------------------------------------ entry: landing, picker, setup
 
-function Landing({ onDemo, error }) {
+function readJoin() {
+  const j = new URLSearchParams(window.location.search).get('join') || '';
+  const m = /^([\w-]{3,64})\.([0-9a-f]{48})$/.exec(j);
+  return m ? { ocId: m[1], token: m[2], raw: j } : null;
+}
+
+function Landing({ onDemo, error, invite }) {
+  const next = invite ? `/oc/?join=${invite.raw}` : '/oc/';
   return (
     <div className="landing">
       <div className="landing-card">
         <div className="brand big"><span className="logo">Ai</span><span>AiStrata</span></div>
+        {invite && <div className="callout" style={{ marginBottom: 16 }}><strong>You've been invited to your owners corporation's portal.</strong> Sign in or create a free account to accept the invitation.</div>}
         <h1>Run your owners corporation yourselves — properly.</h1>
         <p className="lead">The one-stop portal for small Victorian OCs without a manager. AGMs, fees and arrears, insurance, the register, certificates and disputes — every step checked against the Owners Corporations Act 2006.</p>
         <ul className="ticks">
@@ -285,8 +293,8 @@ function Landing({ onDemo, error }) {
         </ul>
         {error && <p className="form-err">{error}</p>}
         <div className="row">
-          <a className="btn btn-primary" href="/login.html?next=/oc/">Sign in / create account</a>
-          <Button onClick={onDemo}>Explore the 3-lot demo</Button>
+          <a className="btn btn-primary" href={`/login.html?next=${encodeURIComponent(next)}`}>{invite ? 'Sign in to accept' : 'Sign in / create account'}</a>
+          {!invite && <Button onClick={onDemo}>Explore the 3-lot demo</Button>}
         </div>
       </div>
     </div>
@@ -312,7 +320,7 @@ function Picker({ ocs, user, onPick, onNew, onSignOut }) {
           <Button kind="primary" onClick={onNew}>Set up a new owners corporation</Button>
           <Button onClick={onSignOut}>Sign out</Button>
         </div>
-        <p className="muted small">Invited by your secretary? Sign in with the email they used and the OC appears here automatically.</p>
+        <p className="muted small">Invited by your secretary? Open the invitation link they sent you while signed in, and the OC appears here.</p>
       </div>
     </div>
   );
@@ -344,6 +352,17 @@ function Root() {
       const data = await s.list();
       setList(data);
       if (s.mode === 'demo') return open(s, data.ocs[0].id);
+      const invite = readJoin();
+      if (invite) {
+        try {
+          const j = await s.join(invite.ocId, invite.token);
+          window.history.replaceState(null, '', '/oc/');
+          return open(s, j.ocId);
+        } catch (err) {
+          window.history.replaceState(null, '', '/oc/');
+          setError(err.message);
+        }
+      }
       if (!data.ocs.length) return setPhase('setup');
       let last = null;
       try { last = localStorage.getItem('aistrata.lastOc'); } catch { /* ignore */ }
@@ -371,8 +390,8 @@ function Root() {
   };
 
   if (phase === 'loading') return <div className="loading"><span className="spinner" /> Loading…</div>;
-  if (phase === 'landing') return <Landing onDemo={startDemo} error={error} />;
-  if (phase === 'picker') return <Picker ocs={list?.ocs || []} user={list?.user || {}} onPick={(id) => open(store, id)} onNew={() => setPhase('setup')} onSignOut={signOut} />;
+  if (phase === 'landing') return <Landing onDemo={startDemo} error={error} invite={readJoin()} />;
+  if (phase === 'picker') return <>{error && <div className="demo-banner">{error}</div>}<Picker ocs={list?.ocs || []} user={list?.user || {}} onPick={(id) => open(store, id)} onNew={() => setPhase('setup')} onSignOut={signOut} /></>;
   if (phase === 'setup') {
     return <SetupWizard user={list?.user} onCancel={list?.ocs?.length ? () => setPhase('picker') : null}
       onCreate={async (body) => { const r = await store.create(body); await boot(store); return r; }} />;

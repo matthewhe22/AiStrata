@@ -5,6 +5,7 @@ import {
   fmtMoney, tierOf, TIER_DEFS, requirements, financialYear,
 } from '../../oc-core/src/index.js';
 import { useOc } from './ctx.js';
+import { usableResolutions, resolutionOptions } from './resolutions.js';
 import {
   Button, Card, PageHeader, Badge, Money, D, Table, Empty, FormModal, Field, Input, Select, Textarea, Check, Tabs, openDocument, downloadCsv, Ref,
 } from './ui.jsx';
@@ -55,13 +56,13 @@ function LotModal({ lot, onClose }) {
     name: o.name || '', email: o.email || '', phone: o.phone || '', postalAddress: o.postalAddress || '',
     name2: o2.name || '', email2: o2.email || '',
     agentName: lot?.agent?.name || '', agentEmail: lot?.agent?.email || '', noticeDelivery: lot?.noticeDelivery || 'owner', occupancy: lot?.occupancy || 'owner',
-    sale: false, settlementDate: '',
+    sale: false, settlementDate: '', occupiable: lot ? lot.occupiable !== false : true,
   });
   const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const submit = () => run('upsertLot', {
     id: lot?.id, number: f.number, unit: f.unit, entitlement: Number(f.entitlement), liability: Number(f.liability),
     owners: [{ name: f.name, email: f.email, phone: f.phone, postalAddress: f.postalAddress }, ...(f.name2 || f.email2 ? [{ name: f.name2, email: f.email2, postalAddress: f.postalAddress }] : [])],
-    agent: f.agentName ? { name: f.agentName, email: f.agentEmail } : null, noticeDelivery: f.noticeDelivery, occupancy: f.occupancy,
+    agent: f.agentName ? { name: f.agentName, email: f.agentEmail } : null, noticeDelivery: f.noticeDelivery, occupancy: f.occupancy, occupiable: f.occupiable,
     ownershipChange: f.sale ? { settlementDate: f.settlementDate } : undefined,
   });
   return (
@@ -80,6 +81,7 @@ function LotModal({ lot, onClose }) {
       <Field label="Agent email"><Input type="email" value={f.agentEmail} onChange={s('agentEmail')} /></Field>
       <Field label="Send fee notices to"><Select value={f.noticeDelivery} onChange={s('noticeDelivery')} options={[['owner', 'Owner'], ['agent', 'Agent (if the owner authorised it)']]} /></Field>
       <Field label="Occupied by"><Select value={f.occupancy} onChange={s('occupancy')} options={[['owner', 'Owner'], ['tenant', 'Tenant'], ['vacant', 'Vacant']]} /></Field>
+      <div className="field-wide"><Check checked={!f.occupiable} onChange={(v) => s('occupiable')(!v)} label="Accessory lot (car space or storage — not counted for the OC's tier, s 7)" /></div>
       {lot && <div className="field-wide"><Check checked={f.sale} onChange={s('sale')} label="This is a change of owner (sale) — keep the previous owner in the lot history" />
         {f.sale && <Field label="Settlement date (from the Notice of Acquisition)"><Input type="date" value={f.settlementDate} onChange={s('settlementDate')} /></Field>}</div>}
     </FormModal>
@@ -168,7 +170,7 @@ export function InsurancePage() {
 function PolicyModal({ p, onClose }) {
   const { run, today } = useOc();
   const cents = (c) => (c ? (c / 100).toFixed(2) : '');
-  const [f, setF] = useState({ id: p.id, kind: p.kind || 'building', insurer: p.insurer || '', policyNo: p.policyNo || '', broker: p.broker || '', from: p.from || today, to: p.to || addYears(today, 1), sumInsured: cents(p.sumInsuredCents), premium: cents(p.premiumCents), premiumDue: p.premiumDue || '', premiumPaidDate: p.premiumPaidDate || '', excess: cents(p.excessCents), acknowledgeBelowMinimum: false });
+  const [f, setF] = useState({ id: p.id, kind: p.kind || 'building', insurer: p.insurer || '', policyNo: p.policyNo || '', broker: p.broker || '', from: p.from || today, to: p.to || addYears(today, 1), sumInsured: cents(p.sumInsuredCents), premium: cents(p.premiumCents), premiumDue: p.premiumDue || '', premiumPaidDate: p.premiumPaidDate || '', excess: cents(p.excessCents), acknowledgeBelowMinimum: false, coversAllLots: Boolean(p.coversAllLots) });
   const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   return (
     <FormModal title={p.id ? 'Edit policy' : 'Add policy'} wide onClose={onClose} onSubmit={() => run('upsertInsurance', f)}>
@@ -183,6 +185,7 @@ function PolicyModal({ p, onClose }) {
       <Field label="Premium due"><Input type="date" value={f.premiumDue} onChange={s('premiumDue')} /></Field>
       <Field label="Premium last paid"><Input type="date" value={f.premiumPaidDate} onChange={s('premiumPaidDate')} /></Field>
       <Field label="Excess ($)"><Input value={f.excess} onChange={s('excess')} inputMode="decimal" /></Field>
+      {f.kind === 'building' && <div className="field-wide"><Check checked={f.coversAllLots} onChange={s('coversAllLots')} label="Policy covers all lots on the plan (required for multi-level plans, s 61)" /></div>}
       {f.kind === 'public_liability' && <div className="field-wide"><Check checked={f.acknowledgeBelowMinimum} onChange={s('acknowledgeBelowMinimum')} label="Record even if below the $20m minimum (it will be flagged)" /></div>}
     </FormModal>
   );
@@ -238,8 +241,8 @@ function ReportModal({ onClose }) {
 }
 
 function UpdateRepair({ w, mode, onClose }) {
-  const { oc, run } = useOc();
-  const passed = oc.motions.filter((m) => m.status === 'passed');
+  const { oc, run, today } = useOc();
+  const passed = usableResolutions(oc, today, { purposes: ['expenditure', 'budget'], unused: false });
   const [f, setF] = useState({ supplier: '', amount: '', approval: '', resolutionId: '', quoteId: w.quotes[w.quotes.length - 1]?.id || '', note: '' });
   const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const submit = () => (mode === 'quote' ? run('updateMaintenance', { id: w.id, quote: { supplier: f.supplier, amount: f.amount } })
@@ -294,9 +297,9 @@ export function CertificatesPage() {
 
 function CertModal({ onClose }) {
   const { oc, run, today } = useOc();
-  const [f, setF] = useState({ lotId: oc.lots[0]?.id, applicant: '', applicantEmail: '', turnaround: 'standard', fee: '', requestedAt: today, feePaidAt: '' });
+  const [f, setF] = useState({ lotId: oc.lots[0]?.id, applicant: '', applicantEmail: '', turnaround: 'standard', fee: '', requestedAt: today, feePaidAt: '', additional: false });
   const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
-  const cap = feeCapCents(CERT_FEES[f.turnaround].units, oc.settings.feeUnit.value);
+  const cap = feeCapCents(f.additional ? CERT_FEES[f.turnaround].additionalUnits : CERT_FEES[f.turnaround].units, oc.settings.feeUnit.value);
   return (
     <FormModal title="Certificate request" onClose={onClose} onSubmit={() => run('addCertificateRequest', f)}>
       <Field label="Lot"><Select value={f.lotId} onChange={s('lotId')} options={oc.lots.map((l) => [l.id, lotLabel(oc, l.id)])} /></Field>
@@ -306,6 +309,7 @@ function CertModal({ onClose }) {
       <Field label="Fee ($)" hint={`Maximum ${fmtMoney(cap)}`}><Input value={f.fee} onChange={s('fee')} placeholder={(cap / 100).toFixed(2)} /></Field>
       <Field label="Request received"><Input type="date" value={f.requestedAt} onChange={s('requestedAt')} /></Field>
       <Field label="Fee paid on" hint="The 10-day clock starts on payment"><Input type="date" value={f.feePaidAt} onChange={s('feePaidAt')} /></Field>
+      <div className="field-wide"><Check checked={f.additional} onChange={s('additional')} label="Additional certificate (same lot, ordered with another — lower fee cap)" /></div>
     </FormModal>
   );
 }
@@ -313,6 +317,8 @@ function CertModal({ onClose }) {
 // ============================================================ Disputes
 const STAGES = [
   ['meeting', 'Parties meet (model rule 6 — within 14 working days)'],
+  ['decision', 'OC decides whether to take action (s 153)'],
+  ['no_action', 'OC decides not to act — notice given to the complainant (s 154)'],
   ['notice_to_rectify', 'Notice to rectify breach (s 155, ≥ 28 days)'],
   ['final_notice', 'Final notice (s 157)'],
   ['cav', 'Referred to Consumer Affairs Victoria'],
@@ -386,7 +392,7 @@ export function DocumentsPage() {
       {cats.map((c) => (
         <Card key={c} title={c} pad={false}>
           <Table rows={oc.documents.filter((d) => d.category === c).sort((a, b) => (a.date < b.date ? 1 : -1))} cols={[
-            { h: 'Title', r: (d) => (d.fileId ? <a href={store.fileUrl(oc, d.fileId)}>{d.title}</a> : d.url ? <a href={d.url} target="_blank" rel="noreferrer noopener">{d.title}</a> : d.title) },
+            { h: 'Title', r: (d) => (d.fileId ? <a href={store.fileUrl(oc, d.fileId)}>{d.title}</a> : /^https?:\/\//i.test(d.url || '') ? <a href={d.url} target="_blank" rel="noreferrer noopener">{d.title}</a> : d.title) },
             { h: 'Date', r: (d) => <D d={d.date} /> },
             { h: 'File', r: (d) => <span className="muted small">{d.fileName || (d.url ? 'link' : 'record only')}</span> },
             { h: '', r: (d) => isAdmin(role) && <Button size="sm" onClick={async () => { if (window.confirm(`Remove “${d.title}”? Records must normally be kept for 7 years (s 145).`)) await run('removeDocument', { id: d.id, confirm: true }); }}>Remove</Button> },
@@ -424,7 +430,9 @@ function DocModal({ onClose }) {
 
 // ============================================================ Settings
 export function SettingsPage() {
-  const { oc, role, run, email } = useOc();
+  const { oc, role, run, userId, today, store } = useOc();
+  const [link, setLink] = useState(null);
+  const [arr, setArr] = useState(null);
   const admin = isAdmin(role);
   const tier = tierOf(oc);
   const req = requirements(tier);
@@ -463,30 +471,60 @@ export function SettingsPage() {
             <li>Optional audit: {oc.settings.auditOptIn ? 'yes' : 'no'} · maintenance plan: {oc.settings.maintenancePlanOptIn ? 'yes' : 'no'}</li>
           </ul>
         </Card>
-        <Card title="Portal access" action={admin && <Button size="sm" onClick={() => setMem({ email: '', role: 'owner', lotId: '' })}>Invite</Button>}>
+        <Card title="Portal access" action={admin && <Button size="sm" onClick={() => setMem({ label: '', role: 'owner', lotId: '' })}>Invite</Button>}>
           <ul className="facts">
-            {oc.members.map((m, i) => (
-              <li key={m.email || i} className="row between">
-                <span>{m.email || 'another owner'} {m.lotId && <span className="muted small">· {lotLabel(oc, m.lotId)}</span>} {!(m.joinedAt || m.joined) && <span className="muted small">· invited</span>}</span>
-                <span className="row"><Badge status={m.role} />{admin && m.email && m.email !== email && <Button size="sm" onClick={async () => { if (window.confirm(`Remove ${m.email}'s access?`)) await run('removeMember', { email: m.email }); }}>Remove</Button>}</span>
-              </li>
-            ))}
+            {oc.members.map((m) => {
+              const you = m.you || (m.userId && m.userId === userId);
+              const joined = m.joined || Boolean(m.userId);
+              return (
+                <li key={m.id} className="row between">
+                  <span>{m.label || (you ? 'You' : 'An owner')}{you && ' (you)'} {m.lotId && <span className="muted small">· {lotLabel(oc, m.lotId)}</span>} <Badge status={joined ? 'passed' : 'draft'}>{joined ? 'Active' : 'Invited'}</Badge></span>
+                  <span className="row"><Badge status={m.role} />
+                    {admin && !joined && <Button size="sm" onClick={async () => { const r = await run('setMember', { memberId: m.id, role: m.role, lotId: m.lotId, reissue: true }); if (r?.inviteToken) setLink(`${window.location.origin}/oc/?join=${oc.id}.${r.inviteToken}`); }}>New link</Button>}
+                    {admin && !you && <Button size="sm" onClick={async () => { if (window.confirm(`Remove ${m.label || 'this member'}'s access to the portal?`)) await run('removeMember', { memberId: m.id }); }}>Remove</Button>}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
-          <p className="muted small">Administrators (office holders) can change records. Owners can view records, vote for their lot, report repairs and raise complaints.</p>
+          <p className="muted small">People join with a private invitation link that works once and expires after 14 days. Administrators (office holders) can change records. Owners can view records, vote in ballots for their own lot, report repairs and raise complaints.</p>
+        </Card>
+        <Card title="Insurance arrangements" action={admin && <Button size="sm" onClick={() => setArr({ s61AResolutionId: oc.profile.insuranceArrangements?.s61AResolutionId || '', s63ResolutionId: oc.profile.insuranceArrangements?.s63ResolutionId || '' })}>Edit</Button>}>
+          <ul className="facts">
+            <li>Common property: {oc.profile.hasCommonProperty ? 'yes' : 'none'} · OC insures buildings: {oc.profile.hasCommonPropertyBuildings ? 'yes' : 'no'}</li>
+            <li>Multi-level (a building above/below a lot or common property): {oc.profile.multiLevel ? <>yes — the OC insures <strong>all lots</strong> <Ref>s 61</Ref></> : 'no'}</li>
+            <li>Plan of single dwellings: {oc.profile.singleDwellings ? 'yes' : 'no'}{oc.profile.insuranceArrangements?.s61AResolutionId ? ' — owners insure their own dwellings by unanimous resolution (s 61A)' : ''}</li>
+            {oc.profile.insuranceArrangements?.s63ResolutionId && <li>No common property — owners arrange their own insurance (s 63)</li>}
+          </ul>
         </Card>
       </div>
       <Card title="Audit trail" pad={false}>
-        <ul className="activity">{[...oc.audit].reverse().slice(0, 50).map((a, i) => <li key={i}><span className="muted small nowrap">{a.at.slice(0, 16).replace('T', ' ')}</span><span>{a.summary}</span><span className="muted small">{a.by}</span></li>)}</ul>
+        <ul className="activity">{[...oc.audit].reverse().slice(0, 50).map((a, i) => <li key={i}><span className="muted small nowrap">{a.at.slice(0, 16).replace('T', ' ')}</span><span>{a.summary}</span></li>)}</ul>
       </Card>
+      {link && <FormModal title="Invitation link" submitLabel="Done" onClose={() => setLink(null)} onSubmit={async () => {}}>
+        <p className="field-wide">Send this private link to the person you invited (email, text message). It works <strong>once</strong> and expires in 14 days. Anyone with the link can join as this member, so don't post it publicly.</p>
+        <div className="field-wide row"><input className="inp" readOnly value={link} onFocus={(e) => e.target.select()} aria-label="Invitation link" />
+          <Button onClick={() => { try { navigator.clipboard.writeText(link); } catch { /* ignore */ } }}>Copy</Button></div>
+        {store.mode === 'demo' && <p className="muted small field-wide">Demo mode: links don't work outside the live portal.</p>}
+      </FormModal>}
+      {arr && <FormModal title="Insurance arrangements" onClose={() => setArr(null)} onSubmit={() => run('setInsuranceArrangement', { s61AResolutionId: arr.s61AResolutionId || null, s63ResolutionId: arr.s63ResolutionId || null })}>
+        <p className="field-wide muted">These exceptions need a <strong>unanimous</strong> resolution about insurance. Without one, the OC must insure buildings it is liable for (s 59) and hold public liability cover (s 60).</p>
+        {oc.profile.singleDwellings && !oc.profile.multiLevel && <Field label="Owners insure their own dwellings (s 61A)" wide><Select value={arr.s61AResolutionId} onChange={(v) => setArr((x) => ({ ...x, s61AResolutionId: v }))} options={resolutionOptions(usableResolutions(oc, today, { purposes: ['insurance'], type: 'unanimous', unused: false }), '— none —')} /></Field>}
+        {!oc.profile.hasCommonProperty && <Field label="No common property — owners arrange their own insurance (s 63)" wide><Select value={arr.s63ResolutionId} onChange={(v) => setArr((x) => ({ ...x, s63ResolutionId: v }))} options={resolutionOptions(usableResolutions(oc, today, { purposes: ['insurance'], type: 'unanimous', unused: false }), '— none —')} /></Field>}
+        {!(oc.profile.singleDwellings && !oc.profile.multiLevel) && oc.profile.hasCommonProperty && <p className="field-wide">No exception applies to this plan. Mark it as a plan of single dwellings (s 61A) or as having no common property (s 63) in the OC details first.</p>}
+      </FormModal>}
 
-      {prof && <FormModal title="Owners corporation details" wide onClose={() => setProf(null)} onSubmit={() => run('updateProfile', { name: prof.name, planNumber: prof.planNumber, ocNumber: prof.ocNumber, abn: prof.abn, contactEmail: prof.contactEmail, rules: prof.rules, rulesRecordedDate: prof.rulesRecordedDate, registeredDate: prof.registeredDate, gstRegistered: prof.gstRegistered, hasCommonPropertyBuildings: prof.hasCommonPropertyBuildings, servicesOnly: prof.servicesOnly, address: { street: prof.street, suburb: prof.suburb, postcode: prof.postcode }, bank: { name: prof.bankName, bsb: prof.bsb, account: prof.account } })}>
+      {prof && <FormModal title="Owners corporation details" wide onClose={() => setProf(null)} onSubmit={() => run('updateProfile', { name: prof.name, planNumber: prof.planNumber, ocNumber: prof.ocNumber, abn: prof.abn, contactEmail: prof.contactEmail, rules: prof.rules, rulesRecordedDate: prof.rulesRecordedDate, registeredDate: prof.registeredDate, gstRegistered: prof.gstRegistered, hasCommonProperty: prof.hasCommonProperty, hasCommonPropertyBuildings: prof.hasCommonPropertyBuildings, multiLevel: prof.multiLevel, singleDwellings: prof.singleDwellings, servicesOnly: prof.servicesOnly, address: { street: prof.street, suburb: prof.suburb, postcode: prof.postcode }, bank: { name: prof.bankName, bsb: prof.bsb, account: prof.account } })}>
         {[['name', 'Name'], ['planNumber', 'Plan number'], ['ocNumber', 'OC number'], ['abn', 'ABN'], ['street', 'Street'], ['suburb', 'Suburb'], ['postcode', 'Postcode'], ['contactEmail', 'Contact email'], ['bankName', 'Bank account name'], ['bsb', 'BSB'], ['account', 'Account number']].map(([k, l]) => <Field key={k} label={l}><Input value={prof[k]} onChange={(v) => setProf((x) => ({ ...x, [k]: v }))} /></Field>)}
         <Field label="Rules"><Select value={prof.rules} onChange={(v) => setProf((x) => ({ ...x, rules: v }))} options={[['model', 'Model rules'], ['registered', 'Registered rules']]} /></Field>
         <Field label="Rules recorded on"><Input type="date" value={prof.rulesRecordedDate} onChange={(v) => setProf((x) => ({ ...x, rulesRecordedDate: v }))} /></Field>
         <Field label="Plan registered on"><Input type="date" value={prof.registeredDate} onChange={(v) => setProf((x) => ({ ...x, registeredDate: v }))} /></Field>
         <div className="field-wide">
           <Check checked={prof.gstRegistered} onChange={(v) => setProf((x) => ({ ...x, gstRegistered: v }))} label="Registered for GST" />
-          <Check checked={prof.hasCommonPropertyBuildings} onChange={(v) => setProf((x) => ({ ...x, hasCommonPropertyBuildings: v }))} label="OC must insure buildings/structures" />
+          <Check checked={prof.hasCommonProperty} onChange={(v) => setProf((x) => ({ ...x, hasCommonProperty: v }))} label="There is common property (driveway, garden, shared walls, etc.)" />
+          <Check checked={prof.hasCommonPropertyBuildings} onChange={(v) => setProf((x) => ({ ...x, hasCommonPropertyBuildings: v }))} label="The OC is liable to insure buildings or structures" />
+          <Check checked={prof.multiLevel} onChange={(v) => setProf((x) => ({ ...x, multiLevel: v }))} label="A building is above or below another lot or common property (multi-level, s 61)" />
+          <Check checked={prof.singleDwellings} onChange={(v) => setProf((x) => ({ ...x, singleDwellings: v }))} label="Plan of separate single dwellings (s 61A)" />
           <Check checked={prof.servicesOnly} onChange={(v) => setProf((x) => ({ ...x, servicesOnly: v }))} label="Services-only OC" />
         </div>
       </FormModal>}
@@ -497,8 +535,8 @@ export function SettingsPage() {
         <Field label="Elected on"><Input type="date" value={oh.electedAt} onChange={(v) => setOh((x) => ({ ...x, electedAt: v }))} /></Field>
         <div className="field-wide"><span className="field-l">Committee members (optional for tier 4/5)</span>{oc.lots.map((l) => <Check key={l.id} checked={oh.committeeLotIds.includes(l.id)} onChange={(c) => setOh((x) => ({ ...x, committeeLotIds: c ? [...x.committeeLotIds, l.id] : x.committeeLotIds.filter((i) => i !== l.id) }))} label={lotLabel(oc, l.id)} />)}</div>
       </FormModal>}
-      {mem && <FormModal title="Invite to the portal" onClose={() => setMem(null)} submitLabel="Invite" onSubmit={() => run('setMember', mem)}>
-        <Field label="Email" wide hint="They sign in (or create an account) with this email and the OC appears automatically."><Input type="email" value={mem.email} onChange={(v) => setMem((x) => ({ ...x, email: v }))} /></Field>
+      {mem && <FormModal title="Invite to the portal" onClose={() => setMem(null)} submitLabel="Create invitation link" onSubmit={async () => { const r = await run('setMember', mem); if (r?.inviteToken) setLink(`${window.location.origin}/oc/?join=${oc.id}.${r.inviteToken}`); }}>
+        <Field label="Name (so you recognise them)" wide hint="Only administrators see this. No email is sent — you'll get a link to send them."><Input value={mem.label} onChange={(v) => setMem((x) => ({ ...x, label: v }))} /></Field>
         <Field label="Role"><Select value={mem.role} onChange={(v) => setMem((x) => ({ ...x, role: v }))} options={[['owner', 'Owner (view, vote, report)'], ['admin', 'Administrator (office holder)']]} /></Field>
         <Field label="Lot"><Select value={mem.lotId} onChange={(v) => setMem((x) => ({ ...x, lotId: v }))} options={lotOpts} /></Field>
       </FormModal>}
@@ -507,7 +545,7 @@ export function SettingsPage() {
         <Field label="Fee instalments"><Select value={set.feeFrequency} onChange={(v) => setSet((x) => ({ ...x, feeFrequency: v }))} options={[['quarterly', 'Quarterly'], ['half-yearly', 'Half-yearly'], ['annual', 'Annually'], ['monthly', 'Monthly']]} /></Field>
         <div className="field-wide"><Check checked={set.enabled} onChange={(v) => setSet((x) => ({ ...x, enabled: v }))} label="Charge interest on overdue fees (needs an OC resolution, s 29)" /></div>
         {set.enabled && <><Field label="Rate % p.a." hint="Max 10% (Penalty Interest Rates Act)"><Input value={set.rate} onChange={(v) => setSet((x) => ({ ...x, rate: v }))} /></Field>
-          <Field label="Resolution"><Select value={set.resolutionId} onChange={(v) => setSet((x) => ({ ...x, resolutionId: v }))} options={[['', '— select —'], ...oc.motions.filter((m) => m.status === 'passed').map((m) => [m.id, m.title])]} /></Field></>}
+          <Field label="Resolution"><Select value={set.resolutionId} onChange={(v) => setSet((x) => ({ ...x, resolutionId: v }))} options={resolutionOptions(usableResolutions(oc, today, { purposes: ['interest'], generalMeeting: true, unused: false }))} /></Field></>}
         <Field label="Fee unit value ($)" hint="consumer.vic.gov.au — changes 1 July"><Input value={set.feeUnitValue} onChange={(v) => setSet((x) => ({ ...x, feeUnitValue: v }))} /></Field>
         <Field label="Fee unit year"><Input value={set.feeUnitYear} onChange={(v) => setSet((x) => ({ ...x, feeUnitYear: v }))} /></Field>
         <Field label="Insurance reminder (days before expiry)"><Input value={set.insuranceReminderDays} onChange={(v) => setSet((x) => ({ ...x, insuranceReminderDays: v }))} /></Field>

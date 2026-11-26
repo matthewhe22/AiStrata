@@ -11,11 +11,13 @@ export function buildDemoOc(today = todayIso()) {
   const fy = financialYear(today, '06-30');
   const prevFy = financialYear(addDays(fy.start, -1), '06-30');
   const admin = { actor: { email: 'secretary@example.com', name: 'Demo secretary' }, role: 'admin' };
-  const run = (type, payload, at = today) => {
-    const r = applyCommand(oc, { type, payload }, { ...admin, today: at, now: `${at}T09:00:00.000Z` });
+  const run = (type, payload, at = today, ctx = admin) => {
+    const r = applyCommand(oc, { type, payload }, { ...ctx, today: at, now: `${at}T09:00:00.000Z` });
     oc = r.oc;
     return r.result;
   };
+  // An owner acting for their own lot (e.g. voting in a ballot from the portal).
+  const asOwner = (lotId) => ({ actor: { userId: `demo-${lotId}` }, role: 'owner', lotId });
 
   const lastAgmDate = addMonths(prevFy.start, 3); // ~October last FY
   const firstDay = addMonths(prevFy.start, -8);
@@ -56,15 +58,17 @@ export function buildDemoOc(today = todayIso()) {
   }, addDays(lastAgmDate, -30)).id;
   const agm = run('createMeeting', { type: 'AGM', date: lastAgmDate, time: '18:30', location: 'Lot 1 dining room, 1/14 Wattle Grove' }, addDays(lastAgmDate, -30)).id;
   const mBudget = run('createMotion', { meetingId: agm, type: 'ordinary', title: `Approve budget and fees for FY ${prevFy.label}`, text: `That the owners corporation approves the budget of $6,500 (ex GST) and fixes annual fees in proportion to lot liability, payable quarterly.`, category: 'budget' }, addDays(lastAgmDate, -30)).id;
-  const mInterest = run('createMotion', { meetingId: agm, type: 'ordinary', title: 'Interest on overdue fees', text: 'That, under section 29, interest at 10% per annum is payable on fees more than 28 days overdue.', category: 'other' }, addDays(lastAgmDate, -30)).id;
+  const mInterest = run('createMotion', { meetingId: agm, type: 'ordinary', title: 'Interest on overdue fees', text: 'That, under section 29, interest at 10% per annum is payable on fees that remain unpaid after the due date.', category: 'interest', rate: 10 }, addDays(lastAgmDate, -30)).id;
   run('sendMeetingNotice', { id: agm, date: addDays(lastAgmDate, -21) }, addDays(lastAgmDate, -21));
+  // Lot 3's owner lives elsewhere and appoints an individual proxy, delivered to the secretary before the meeting.
+  const pxy = run('registerProxy', { lotId: l3, proxyName: 'Mia Chen', givenAt: addDays(lastAgmDate, -12), deliveredAt: addDays(lastAgmDate, -10), capacities: ['meeting'], formConfirmed: true }, addDays(lastAgmDate, -10)).id;
   for (const lotId of [l1, l2, l3]) {
     run('castVote', { motionId: mBudget, lotId, vote: 'for' }, lastAgmDate);
     run('castVote', { motionId: mInterest, lotId, vote: lotId === l3 ? 'against' : 'for' }, lastAgmDate);
   }
-  run('recordMeetingHeld', { id: agm, attendance: [{ lotId: l1, mode: 'person' }, { lotId: l2, mode: 'person' }, { lotId: l3, mode: 'proxy', proxyName: 'Eastside Property Management' }], chairLotId: l1 }, lastAgmDate);
+  run('recordMeetingHeld', { id: agm, attendance: [{ lotId: l1, mode: 'person' }, { lotId: l2, mode: 'person' }, { lotId: l3, mode: 'proxy', proxyId: pxy }], chairLotId: l1 }, lastAgmDate);
   run('recordMinutes', { id: agm, minutes: `Meeting opened 6:32pm. All three lots represented (Lot 3 by proxy).\nFinancial statements for the previous year received.\nInsurance: CHU residential strata policy reported.\nBudget approved. Interest on overdue fees approved (Lot 3 against).\nPriya Raman (Lot 1) elected chairperson; Grace Nguyen (Lot 2) elected secretary.\nGeneral business: owners agreed to obtain quotes for driveway resealing.\nMeeting closed 7:20pm.`, distributedAt: addDays(lastAgmDate, 5) }, addDays(lastAgmDate, 5));
-  run('setOfficeHolders', { chairpersonLotId: l1, secretaryLotId: l2, electedAt: lastAgmDate, resolutionId: mBudget }, lastAgmDate);
+  run('setOfficeHolders', { chairpersonLotId: l1, secretaryLotId: l2, electedAt: lastAgmDate }, lastAgmDate);
   run('approveBudget', { id: prevBudget, resolutionId: mBudget, approvedAt: lastAgmDate }, lastAgmDate);
   run('updateSettings', { penaltyInterest: { enabled: true, rate: 10, resolutionId: mInterest } }, lastAgmDate);
 
@@ -82,7 +86,7 @@ export function buildDemoOc(today = todayIso()) {
     ],
   }, addDays(fy.start, 1)).id;
   const mB2 = run('createMotion', { via: 'ballot', type: 'ordinary', title: `Approve budget and fees for FY ${fy.label}`, text: 'That the owners corporation approves the budget of $8,200 (ex GST), including $1,200 for a maintenance fund, with fees payable quarterly in proportion to lot liability.', noticeDate: addDays(fy.start, -10), closingDate: ballotDate, category: 'budget' }, addDays(fy.start, -10)).id;
-  for (const lotId of [l1, l2, l3]) run('castVote', { motionId: mB2, lotId, vote: 'for' }, addDays(fy.start, 2));
+  for (const lotId of [l1, l2, l3]) run('castVote', { motionId: mB2, lotId, vote: 'for' }, addDays(fy.start, 2), asOwner(lotId));
   run('closeBallot', { motionId: mB2 }, ballotDate);
   run('approveBudget', { id: budget, resolutionId: mB2, approvedAt: ballotDate }, ballotDate);
   run('raiseFees', { budgetId: budget }, ballotDate);
@@ -143,10 +147,11 @@ export function buildDemoOc(today = todayIso()) {
   run('addDocument', { title: `AGM minutes ${lastAgmDate}`, category: 'Meetings', date: addDays(lastAgmDate, 5) }, addDays(today, -1));
 
   oc.members = [
-    { email: 'priya@example.com', role: 'admin', lotId: l1, userId: null, invitedAt: firstDay, joinedAt: firstDay },
-    { email: 'nguyen.family@example.com', role: 'admin', lotId: l2, userId: null, invitedAt: firstDay, joinedAt: firstDay },
-    { email: 'daniel.o@example.com', role: 'owner', lotId: l3, userId: null, invitedAt: firstDay, joinedAt: '' },
+    { id: 'mem_demo1', label: 'Priya Raman', role: 'admin', lotId: l1, userId: 'demo-user-1', invitedAt: firstDay, joinedAt: firstDay },
+    { id: 'mem_demo2', label: 'Grace Nguyen (you)', role: 'admin', lotId: l2, userId: 'demo-user-2', invitedAt: firstDay, joinedAt: firstDay },
+    { id: 'mem_demo3', label: 'Daniel Okafor', role: 'owner', lotId: l3, userId: null, invitedAt: firstDay, joinedAt: '' },
   ];
   oc.audit = oc.audit.slice(-40);
+  oc.createdAt = `${firstDay}T00:00:00.000Z`;
   return oc;
 }

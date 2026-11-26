@@ -18,12 +18,23 @@ export function assert(cond, message, code) {
 
 // ------------------------------------------------------------------ money
 
+export const MAX_AMOUNT_CENTS = 100_000_000_00; // $100m — far above any small OC amount
+
+/** Parse a dollar amount to integer cents exactly (no float rounding: "1.005" -> 101). */
 export function toCents(value) {
   if (value === null || value === undefined || value === '') return 0;
-  if (typeof value === 'number') return Math.round(value * 100);
-  const n = Number(String(value).replace(/[$,\s]/g, ''));
-  if (!Number.isFinite(n)) throw new OcError(`Not a valid amount: ${value}`);
-  return Math.round(n * 100);
+  const s = typeof value === 'number' ? String(value) : String(value).replace(/[$,\s]/g, '');
+  const m = /^(-)?(\d*)(?:\.(\d*))?$/.exec(s);
+  if (!m || (m[2] === '' && (m[3] === undefined || m[3] === ''))) {
+    if (typeof value === 'number' && Number.isFinite(value)) return Math.round(value * 100); // e.g. 1e-7
+    throw new OcError(`Not a valid amount: ${value}`);
+  }
+  const whole = Number(m[2] || '0');
+  const frac = (m[3] || '').padEnd(3, '0');
+  let cents = whole * 100 + Number(frac.slice(0, 2)) + (Number(frac[2]) >= 5 ? 1 : 0);
+  if (m[1]) cents = -cents;
+  if (!Number.isSafeInteger(cents) || Math.abs(cents) > MAX_AMOUNT_CENTS) throw new OcError(`Amount is too large: ${value}`);
+  return cents;
 }
 
 export function fmtMoney(cents, { sign = false } = {}) {
@@ -115,6 +126,18 @@ export function addBusinessDays(s, n) {
   let left = n;
   while (left > 0) {
     d = addDays(d, 1);
+    const wd = parseDate(d).getUTCDay();
+    if (wd !== 0 && wd !== 6) left -= 1;
+  }
+  return d;
+}
+
+/** The business day `n` business days before `s` (weekends skipped; public holidays not modelled). */
+export function subBusinessDays(s, n) {
+  let d = s;
+  let left = n;
+  while (left > 0) {
+    d = addDays(d, -1);
     const wd = parseDate(d).getUTCDay();
     if (wd !== 0 && wd !== 6) left -= 1;
   }

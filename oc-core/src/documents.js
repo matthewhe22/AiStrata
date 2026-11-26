@@ -11,7 +11,8 @@ import { escapeHtml as h, fmtMoney, fmtDate, sum, todayIso, addDays } from './ut
 import { ACT, STATUTORY, CERT_FEES, feeCapCents } from './law.js';
 import { lotById, lotLabel, ownerNames, totals, tierOf, currentInsurance, budgetFor, budgetTotals, lastAgm, currentFy } from './model.js';
 import { levyStatus, outstandingCents, lotBalance, interestCents, planLevyRun } from './levies.js';
-import { financialStatement } from './finance.js';
+import { financialStatement, fundBalances } from './finance.js';
+import { financialYear } from './util.js';
 import { thresholds } from './voting.js';
 
 const CSS = `
@@ -30,6 +31,31 @@ function page(title, body, oc) {
 <body><div class="doc">${body}
 <p class="small muted" style="margin-top:32px">Prepared with the AiStrata self-managed OC portal from the records of ${h(ocName(oc))}. Generated ${fmtDate(todayIso())}.</p>
 </div></body></html>`;
+}
+
+function statementTables(oc, fy) {
+  const fs = financialStatement(oc, fy);
+  if (!fs.transactionCount && !fs.totals.openingCents) return '<p>No financial activity was recorded for this year.</p>';
+  return `<table><thead><tr><th>Fund</th><th class="n">Opening</th><th class="n">Income</th><th class="n">Expenditure</th><th class="n">Closing</th></tr></thead><tbody>
+  ${fs.funds.map((f) => `<tr><td>${h(f.label)}</td><td class="n">${fmtMoney(f.openingCents)}</td><td class="n">${fmtMoney(f.incomeCents)}</td><td class="n">${fmtMoney(f.expenseCents)}</td><td class="n">${fmtMoney(f.closingCents)}</td></tr>`).join('')}
+  <tr class="total"><td>Total</td><td class="n">${fmtMoney(fs.totals.openingCents)}</td><td class="n">${fmtMoney(fs.totals.incomeCents)}</td><td class="n">${fmtMoney(fs.totals.expenseCents)}</td><td class="n">${fmtMoney(fs.totals.closingCents)}</td></tr></tbody></table>
+  <table><thead><tr><th>Expenditure by category</th><th class="n">Amount</th></tr></thead><tbody>${fs.funds.flatMap((f) => f.expenses).map((e) => `<tr><td>${h(e.category)}</td><td class="n">${fmtMoney(e.amountCents)}</td></tr>`).join('') || '<tr><td colspan="2">None</td></tr>'}</tbody></table>
+  <p class="small muted">Fees receivable at year end: ${fmtMoney(fs.receivablesCents)}. Full statements are available from the secretary.</p>`;
+}
+
+function budgetTable(oc, b) {
+  const t = budgetTotals(b);
+  return `<p>FY ${h(b.fy)} (${h(b.status)})</p><table><thead><tr><th>Fund</th><th>Item</th><th class="n">Amount (ex GST)</th></tr></thead><tbody>
+  ${b.lines.map((l) => `<tr><td>${l.fund === 'maintenance' ? 'Maintenance' : 'Administrative'}</td><td>${h(l.category)}${l.description ? ` — ${h(l.description)}` : ''}</td><td class="n">${fmtMoney(l.amountCents)}</td></tr>`).join('')}
+  <tr class="total"><td colspan="2">Total</td><td class="n">${fmtMoney(t.total)}</td></tr></tbody></table>
+  <table><thead><tr><th>Lot</th><th class="n">Liability</th><th class="n">Annual fees${oc.profile.gstRegistered ? ' (incl GST)' : ''}</th></tr></thead><tbody>
+  ${(() => { try { const plan = planLevyRun(oc, b); return oc.lots.map((l) => `<tr><td>${h(l.number)}</td><td class="n">${h(l.liability)}</td><td class="n">${fmtMoney(plan.annualByLot[l.id])}</td></tr>`).join(''); } catch { return ''; } })()}</tbody></table>`;
+}
+
+function resolutionList(oc, meetingId) {
+  const ms = oc.motions.filter((x) => x.meetingId === meetingId && x.status !== 'withdrawn');
+  if (!ms.length) return '';
+  return `<table><thead><tr><th>Resolution</th><th>Type</th><th>Result</th></tr></thead><tbody>${ms.map((x) => `<tr><td><strong>${h(x.title)}</strong><div class="small">${h(x.text)}</div></td><td>${h(x.type)}</td><td>${h(String(x.status).replace('_', ' '))}${x.effectiveFrom ? ` (effective ${fmtDate(x.effectiveFrom)})` : ''}</td></tr>`).join('')}</tbody></table>`;
 }
 
 export function ocName(oc) {
@@ -59,6 +85,7 @@ function recipient(lot) {
 
 function payment(oc, ref) {
   const b = oc.profile.bank || {};
+  if (!b.account || !b.bsb) return `<div class="box warn"><strong>Payment details missing.</strong> The OC’s bank account has not been recorded in the portal — add it in Settings before sending this notice.</div>`;
   return `<div class="box"><strong>How to pay</strong><br>Direct deposit to <strong>${h(b.name || ocName(oc))}</strong><br>
   BSB ${h(b.bsb || '—')} · Account ${h(b.account || '—')}<br>Reference: <strong>${h(ref)}</strong></div>`;
 }
@@ -123,27 +150,36 @@ export function meetingNotice(oc, meetingId) {
   const m = oc.meetings.find((x) => x.id === meetingId);
   const motions = oc.motions.filter((x) => x.meetingId === m.id && x.status !== 'withdrawn');
   const fy = currentFy(oc, m.date);
-  const prev = lastAgm(oc);
-  const budget = budgetFor(oc, fy.label) || oc.budgets.slice(-1)[0];
+  const prev = lastAgm(oc, m.date, m.id);
+  const nextFy = financialYear(addDays(fy.end, 1), oc.settings.fyEnd);
+  const budget = budgetFor(oc, nextFy.label) || budgetFor(oc, fy.label);
+  const prevFy = financialYear(addDays(fy.start, -1), oc.settings.fyEnd);
+  const since = prev ? prev.date : addDays(m.date, -460);
+  const valuations = oc.valuations.filter((v) => v.date >= since && v.date <= m.date);
+  const waivers = oc.levies.filter((l) => l.interestWaiver && l.interestWaiver.at >= since);
+  const disputes = oc.disputes.filter((d) => d.raisedAt >= since);
   const ins = ['building', 'public_liability'].map((k) => currentInsurance(oc, k, m.date)).filter(Boolean);
   const th = thresholds(oc);
   const special = motions.filter((x) => x.type !== 'ordinary');
   const body = `${letterhead(oc, `Notice of ${m.type === 'AGM' ? 'Annual General Meeting' : m.type === 'SGM' ? 'Special General Meeting' : 'Committee Meeting'}`, `Notice date<br><strong>${fmtDate(m.noticeSentAt || todayIso())}</strong>`)}
-  <p>Notice is given to each lot owner that a ${m.type === 'AGM' ? 'annual general meeting' : 'general meeting'} of the owners corporation will be held:</p>
+  <p>Notice is given to each lot owner that ${m.type === 'AGM' ? 'an annual general meeting' : m.type === 'SGM' ? 'a special general meeting' : 'a committee meeting'} of the owners corporation will be held:</p>
   <div class="box"><strong>${fmtDate(m.date)} at ${h(m.time)}</strong><br>${h(m.location)}</div>
   <h2>Agenda</h2><ol>${m.agenda.map((a) => `<li>${h(a.title)}</li>`).join('')}</ol>
   ${special.length ? `<h2>Text of special / unanimous resolutions (s 72(2)(c))</h2>${special.map((x) => `<div class="box"><strong>${x.type === 'special' ? 'Special' : 'Unanimous'} resolution: ${h(x.title)}</strong><p>${h(x.text).replace(/\n/g, '<br>')}</p></div>`).join('')}` : ''}
   ${motions.filter((x) => x.type === 'ordinary').length ? `<h2>Ordinary resolutions</h2>${motions.filter((x) => x.type === 'ordinary').map((x) => `<p><strong>${h(x.title)}.</strong> ${h(x.text)}</p>`).join('')}` : ''}
   <h2>Quorum and voting</h2>
-  <p>This owners corporation has ${oc.lots.length} lots. A quorum is ${th.quorumLots} lots (or 50% of lot entitlement) (s 77). Each lot has one vote (s 87). A special resolution needs ${th.specialLots} of ${oc.lots.length} lots in favour (s 96). If there is no quorum the meeting may proceed but resolutions are interim (s 78).</p>
-  <p><strong>You have the right to appoint a proxy</strong> to attend and vote on your behalf (s 89C). A proxy form is attached.</p>
-  ${m.type === 'AGM' ? `<h2>Documents included with this notice (s 72(2))</h2><ul>
-    <li>Financial statements for the last financial year ${budget ? '' : '(to be attached)'}</li>
-    <li>Proposed annual budget${budget ? ` — FY ${h(budget.fy)}: ${fmtMoney(budgetTotals(budget).total)} (ex GST)` : ' (to be attached)'}</li>
-    <li>Minutes of the previous AGM${prev ? ` held ${fmtDate(prev.date)}` : ' (first AGM — not applicable)'}</li>
-    <li>Insurance held: ${ins.length ? ins.map((p) => `${h(p.insurer)} ${h(p.policyNo)} (${p.kind.replace('_', ' ')}, to ${fmtDate(p.to)})`).join('; ') : 'none recorded'}</li></ul>` : ''}
-  <h2>Proxy form</h2>
-  <div class="box">I/We, ______________________, owner(s) of Lot ____, appoint ______________________ as my/our proxy to vote on my/our behalf at the meeting on ${fmtDate(m.date)} and any adjournment.<br><br>Signed: ______________________ Date: __________</div>
+  <p>This owners corporation has ${oc.lots.length} lots. A quorum is ${th.quorumLots} lots (or 50% of lot entitlement) (s 77). Each lot has one vote (s 87). A special resolution needs ${th.specialLots} of ${oc.lots.length} lots in favour (${th.specialMeansUnanimous ? 's 7A(2) — for a two-lot OC a special resolution is unanimous' : 's 96'}). An owner in arrears may not vote on ordinary resolutions unless paid in cash, or otherwise at least 4 business days before the meeting (s 89B). If there is no quorum the meeting may proceed but resolutions are interim (s 78).</p>
+  <p><strong>You have the right to appoint a proxy</strong> to attend and vote on your behalf (s 89C). The proxy must be an individual, in the prescribed form, and delivered to the secretary <strong>before</strong> the meeting — it takes effect from the first meeting after delivery and lapses after 12 months. In an OC of 20 or fewer lots, a person may hold a proxy for only one other lot owner (s 89D).</p>
+  ${m.type === 'AGM' ? `<h2>Insurance held (s 71(2)(c))</h2><p>${ins.length ? ins.map((p) => `${h(p.insurer)} policy ${h(p.policyNo)} — ${h(p.kind.replace('_', ' '))}, ${fmtMoney(p.sumInsuredCents)}, to ${fmtDate(p.to)}`).join('<br>') : 'No current insurance is recorded.'}</p>
+  <h2>Attachment A — Financial statements FY ${h(prevFy.label)} (s 72(2)(d))</h2>${statementTables(oc, prevFy)}
+  <h2>Attachment B — Proposed annual budget (s 72(2)(e))</h2>${budget ? budgetTable(oc, budget) : '<p class="warn box">No proposed budget has been prepared.</p>'}
+  <h2>Attachment C — Minutes of the previous AGM (s 72(2)(h))</h2>${prev ? `<p class="small muted">Held ${fmtDate(prev.date)}</p><div>${h(prev.minutes || '(minutes not recorded)').replace(/\n/g, '<br>')}</div>${resolutionList(oc, prev.id)}` : '<p>This is the first AGM — there are no previous minutes.</p>'}
+  ${valuations.length || waivers.length || disputes.length ? `<h2>Attachment D — Reports to the meeting (s 72(2)(g), s 71(2)(h))</h2>
+    ${valuations.map((v) => `<p><strong>Valuer’s report (s 65(3)):</strong> ${h(v.valuer)}, ${fmtDate(v.date)} — replacement value ${fmtMoney(v.amountCents)}.</p>`).join('')}
+    ${waivers.length ? `<p><strong>Interest waiver decisions (s 29(4)):</strong></p><ul>${waivers.map((l) => `<li>${h(lotLabel(oc, l.lotId))}: ${l.interestWaiver.decision === 'waive' ? 'waived' : 'not waived'} — ${h(l.interestWaiver.reason)}</li>`).join('')}</ul>` : ''}
+    ${disputes.length ? `<p><strong>Disputes dealt with under Part 10 (s 159):</strong> ${disputes.length} matter(s); ${disputes.filter((d) => d.stage === 'resolved').length} resolved.</p>` : ''}` : ''}` : ''}
+  <h2>Proxy form (use the prescribed form — Owners Corporations Regulations 2018)</h2>
+  <div class="box">I/We, ______________________, owner(s) of Lot ____, appoint ______________________ (an individual) as my/our proxy to attend and vote on my/our behalf at meetings of the owners corporation. This authorisation lapses 12 months after it is given unless an earlier date is stated: __________.<br><br>Signed: ______________________ Date: __________<br><span class="small muted">Deliver to the secretary before the meeting.</span></div>
   <div class="sig"><div>Secretary / person convening the meeting</div><div>Date</div></div>`;
   return page(`${m.type} notice ${m.date}`, body, oc);
 }
@@ -153,7 +189,7 @@ export function meetingNotice(oc, meetingId) {
 export function minutesDoc(oc, meetingId) {
   const m = oc.meetings.find((x) => x.id === meetingId);
   const motions = oc.motions.filter((x) => x.meetingId === m.id);
-  const att = (m.attendance || []).map((a) => `<li>${h(lotLabel(oc, a.lotId))} — ${h(ownerNames(lotById(oc, a.lotId)))}${a.mode === 'proxy' ? ` (by proxy: ${h(a.proxyName)})` : ''}</li>`).join('');
+  const att = (m.attendance || []).map((a) => `<li>${h(lotLabel(oc, a.lotId))} — ${h(ownerNames(lotById(oc, a.lotId)))}${a.mode === 'proxy' ? ` (by proxy: ${h(a.proxyName || (oc.proxies || []).find((p) => p.id === a.proxyId)?.proxyName || '')})` : ''}</li>`).join('');
   const body = `${letterhead(oc, `Minutes — ${m.type}`, `Held<br><strong>${fmtDate(m.date)} ${h(m.time)}</strong>`)}
   <p><strong>Location:</strong> ${h(m.location)}${m.chairLotId ? ` · <strong>Chair:</strong> ${h(lotLabel(oc, m.chairLotId))}` : ''}</p>
   <h2>Attendance</h2><ul>${att || '<li>No lots recorded as present</li>'}</ul>
@@ -242,13 +278,25 @@ export function certificateDoc(oc, certId, { today = todayIso() } = {}) {
   ${ins.length ? `<table><thead><tr><th>Insurer</th><th>Policy</th><th>Type</th><th class="n">Sum insured</th><th>Period</th></tr></thead><tbody>${ins.map((p) => `<tr><td>${h(p.insurer)}</td><td>${h(p.policyNo)}</td><td>${h(p.kind.replace('_', ' '))}</td><td class="n">${fmtMoney(p.sumInsuredCents)}</td><td>${fmtDate(p.from)} – ${fmtDate(p.to)}</td></tr>`).join('')}</tbody></table>` : '<p>No current insurance policies are held by the owners corporation.</p>'}
   <h2>5. Maintenance plan and fund</h2><p>${oc.settings.maintenancePlanOptIn ? 'The owners corporation has a maintenance plan.' : 'The owners corporation does not have a maintenance plan (not required for its tier).'} ${budget && budgetTotals(budget).maintenance ? `Maintenance fund budget FY ${h(budget.fy)}: ${fmtMoney(budgetTotals(budget).maintenance)}.` : ''}</p>
   <h2>6. Rules</h2><p>${oc.profile.rules === 'registered' ? 'The owners corporation has registered rules (copy attached).' : 'The model rules apply (copy attached).'}</p>
-  <h2>7. Notices, orders, proceedings and interim resolutions</h2>
+  <h2>7. Funds and liabilities</h2>
+  <table><tbody>
+  <tr><td>Administrative fund held</td><td class="n">${fmtMoney(fundBalances(oc, today).admin)}</td></tr>
+  <tr><td>Maintenance fund held</td><td class="n">${fmtMoney(fundBalances(oc, today).maintenance)}</td></tr>
+  <tr><td>Approved works not yet paid (liability)</td><td class="n">${fmtMoney(sum(oc.maintenance.filter((w) => ['approved', 'in_progress'].includes(w.status)), (w) => (w.quotes.find((q) => q.id === w.approvedQuoteId) || w.quotes[w.quotes.length - 1] || {}).amountCents || 0))}</td></tr>
+  </tbody></table>
+  <p>${oc.disputes.some((d) => ['cav', 'vcat'].includes(d.stage)) ? 'Contingent liability: the owners corporation is party to a dispute before CAV/VCAT.' : 'No contingent liabilities are recorded.'}</p>
+  <h2>8. Contracts, leases, licences and services affecting the common property</h2>
+  <p>${oc.contracts.filter((c) => c.affectsCommonProperty !== false).map((c) => `${h(c.supplier)} — ${h(c.service)}${c.end ? ` (to ${fmtDate(c.end)})` : ''}`).join('<br>') || 'None recorded.'}</p>
+  <h2>9. Notices, orders, proceedings and interim resolutions</h2>
   <p>${oc.ordersNotices.filter((n) => n.status !== 'closed').map((n) => `${fmtDate(n.date)} — ${h(n.issuer)}: ${h(n.description)}`).join('<br>') || 'No current notices or orders have been served on the owners corporation.'}</p>
   <p>${openMotions.map((m) => `Interim resolution: ${h(m.title)} (effective ${fmtDate(m.effectiveFrom)})`).join('<br>') || 'No interim resolutions are pending.'}</p>
   <p>${oc.disputes.filter((d) => ['vcat', 'cav'].includes(d.stage)).length ? 'The owners corporation is party to a dispute before CAV/VCAT.' : 'The owners corporation is not party to any current VCAT or court proceeding.'}</p>
-  <h2>8. Management</h2><p>The owners corporation is self-managed (no manager is appointed). Contact: ${h(oc.profile.contactEmail || 'the secretary')}.</p>
-  <h2>Attachments (Regulations 2018)</h2><ul><li>Rules of the owners corporation</li><li>Minutes of the last AGM${lastAgm(oc) ? ` (${fmtDate(lastAgm(oc).date)})` : ''}</li><li>Certificate(s) of currency of insurance</li><li>Statement of advice and information for prospective purchasers and lot owners (approved form)</li><li>Financial statements presented at the last AGM</li></ul>
-  <p class="small muted">Fee charged: ${fmtMoney(c.feeCents)} (${h(turn.label)}; statutory maximum ${fmtMoney(feeCapCents(turn.units, oc.settings.feeUnit.value))} at fee unit ${h(oc.settings.feeUnit.value)} for ${h(oc.settings.feeUnit.year)}).</p>
+  <h2>10. Management and administration</h2><p>The owners corporation is self-managed: no manager is appointed and no administrator has been appointed by VCAT. Contact: ${h(oc.profile.contactEmail || 'the secretary')}.</p>
+  <p>The owners corporation register and records may be inspected by the lot owner, a mortgagee or a prospective purchaser on request (s 146, s 150).</p>
+  <h2>Resolutions of the last AGM</h2>${lastAgm(oc) ? `<p class="small muted">${fmtDate(lastAgm(oc).date)}</p>${resolutionList(oc, lastAgm(oc).id) || '<p>No resolutions recorded.</p>'}` : '<p>No AGM has been held.</p>'}
+  <h2>Attachments (Regulations 2018)</h2><ul><li>Consolidated rules of the owners corporation${oc.profile.rules === 'registered' ? ` as recorded${oc.profile.rulesRecordedDate ? ` on ${fmtDate(oc.profile.rulesRecordedDate)}` : ''}` : ' (model rules)'}</li><li>Copies of all resolutions of the last AGM (above)</li><li>Certificate(s) of currency of insurance</li><li>Statement of advice and information for prospective purchasers and lot owners (approved form)</li></ul>
+  <p class="small muted">Check consumer.vic.gov.au for the current approved/sample certificate form.</p>
+  <p class="small muted">Fee ${c.feePaidAt ? `paid ${fmtDate(c.feePaidAt)}` : 'payable'}: ${fmtMoney(c.feeCents)} (${c.additional ? 'additional certificate, ' : ''}${h(turn.label)}; statutory maximum ${fmtMoney(feeCapCents(c.additional ? turn.additionalUnits : turn.units, oc.settings.feeUnit.value))} at fee unit ${h(oc.settings.feeUnit.value)} for ${h(oc.settings.feeUnit.year)}).</p>
   <div class="sig"><div>Signed for the owners corporation (secretary / authorised person)</div><div>Date</div></div>`;
   return page(`OC certificate — Lot ${lot.number}`, body, oc);
 }
@@ -281,3 +329,18 @@ export function financialStatementDoc(oc, fyPeriod) {
 }
 
 export { ocName as ocDisplayName };
+
+// ------------------------------------------------------------ interim special resolution notice (s 97(2)-(4))
+
+export function interimSpecialNotice(oc, motionId, { date = todayIso() } = {}) {
+  const mo = oc.motions.find((x) => x.id === motionId);
+  const meeting = mo.meetingId ? oc.meetings.find((x) => x.id === mo.meetingId) : null;
+  const body = `${letterhead(oc, 'Notice of Interim Special Resolution', `Notice date<br><strong>${fmtDate(date)}</strong>`)}
+  <p>An interim special resolution was passed ${meeting ? `at the ${h(meeting.type)} held on ${fmtDate(meeting.date)}` : `by ballot closing on ${fmtDate(mo.ballot?.closingDate || mo.decidedAt)}`}.</p>
+  <div class="box"><strong>${h(mo.title)}</strong><p>${h(mo.text).replace(/\n/g, '<br>')}</p><p class="small muted">Votes: ${mo.tally?.for ?? 0} for, ${mo.tally?.against ?? 0} against. ${h(mo.rule || '')}</p></div>
+  <div class="box warn"><strong>This interim special resolution will become a special resolution at the end of 29 days after it was passed (on ${fmtDate(mo.effectiveFrom)}) unless lot owners who hold more than 25% of the total votes for all the lots affected by the owners corporation petition the secretary against the resolution.</strong> (Owners Corporations Act 2006, s 97(4)–(5).)</div>
+  ${meeting ? '<p>The minutes of the meeting are enclosed (s 97(2)).</p>' : ''}
+  <p>To petition, write to the secretary at ${h(oc.profile.contactEmail || 'the address on the register')} before ${fmtDate(mo.effectiveFrom)}, stating your lot number.</p>
+  <div class="sig"><div>Secretary</div><div>Date</div></div>`;
+  return page(`Interim special resolution — ${mo.title}`, body, oc);
+}

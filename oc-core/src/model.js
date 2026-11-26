@@ -24,8 +24,11 @@ export function emptyOc({ id = newId('oc'), now = new Date().toISOString() } = {
       gstRegistered: false,
       registeredDate: '', // date plan registered / OC came into existence
       servicesOnly: false,
-      hasCommonPropertyBuildings: true,
-      multiLevel: false,
+      hasCommonProperty: true, // any common property at all (s 60, s 63)
+      hasCommonPropertyBuildings: true, // OC is liable to insure buildings (s 59)
+      multiLevel: false, // a building is above/below a lot or common property (s 61)
+      singleDwellings: false, // plan of multiple single dwellings (s 61A)
+      insuranceArrangements: { s61AResolutionId: null, s63ResolutionId: null },
       rules: 'model', // 'model' | 'registered'
       rulesRecordedDate: '',
       bank: { name: '', bsb: '', account: '' },
@@ -49,6 +52,7 @@ export function emptyOc({ id = newId('oc'), now = new Date().toISOString() } = {
     transactions: [],
     meetings: [],
     motions: [],
+    proxies: [], // s 89C register: { id, lotId, proxyName, proxyLotId, capacities, givenAt, deliveredAt, expiresAt, revokedAt }
     insurance: [],
     valuations: [],
     maintenance: [],
@@ -72,8 +76,22 @@ export const lotLabel = (oc, id) => {
 };
 export const ownerNames = (lot) => (lot?.owners || []).map((o) => o.name).filter(Boolean).join(' & ') || '—';
 
+/** Lots that count for the tier (s 7): accessory lots such as car parks or storage are not occupiable. */
+export const occupiableLots = (oc) => oc.lots.filter((l) => l.occupiable !== false);
+
 export function tierOf(oc) {
-  return computeTier({ lotCount: oc.lots.length, servicesOnly: oc.profile.servicesOnly });
+  return computeTier({ lotCount: occupiableLots(oc).length, servicesOnly: oc.profile.servicesOnly });
+}
+
+/** Fill in collections/fields added after a document was first stored. */
+export function normalizeOc(oc) {
+  const base = emptyOc({ id: oc.id, now: oc.createdAt });
+  for (const [k, v] of Object.entries(base)) if (oc[k] === undefined) oc[k] = v;
+  for (const [k, v] of Object.entries(base.profile)) if (oc.profile[k] === undefined) oc.profile[k] = v;
+  for (const [k, v] of Object.entries(base.settings)) if (oc.settings[k] === undefined) oc.settings[k] = v;
+  if (oc.profile.hasCommonProperty === undefined) oc.profile.hasCommonProperty = !oc.profile.servicesOnly;
+  oc.members.forEach((m, i) => { if (!m.id) m.id = `mem_legacy${i}`; if (!m.label && m.email) m.label = m.email; });
+  return oc;
 }
 
 export function reqsOf(oc) {
@@ -109,8 +127,8 @@ export function heldAgms(oc) {
     .sort((a, b) => (a.date < b.date ? -1 : 1));
 }
 
-export function lastAgm(oc) {
-  const h = heldAgms(oc);
+export function lastAgm(oc, before = null, excludeId = null) {
+  const h = heldAgms(oc).filter((m) => m.id !== excludeId && (!before || m.date < before));
   return h[h.length - 1] || null;
 }
 
