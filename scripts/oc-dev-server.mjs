@@ -38,13 +38,28 @@ class MemoryKV {
   }
   async put(key, value) { this.map.set(key, String(value)); this.persist(); }
   async delete(key) { this.map.delete(key); this.persist(); }
+  async list({ prefix = '' } = {}) {
+    return { keys: [...this.map.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true };
+  }
 }
 
 const env = {
   SF_KV: new MemoryKV(process.env.OC_DEV_MEMORY ? null : STORE),
   SESSION_SECRET: process.env.SESSION_SECRET || 'local-dev-secret',
   ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY || '',
+  CRON_SECRET: process.env.CRON_SECRET || 'dev-cron-secret',
+  ...(process.env.RESEND_API_KEY
+    ? { RESEND_API_KEY: process.env.RESEND_API_KEY, EMAIL_FROM: process.env.EMAIL_FROM }
+    : { EMAIL_OUTBOX: devOutbox() }),
 };
+
+// Without a real email key, emails are captured locally (GET /__dev/outbox to read them).
+function devOutbox() {
+  const box = [];
+  const push = box.push.bind(box);
+  box.push = (msg) => { console.log(`[dev email] to ${msg.to.join(', ')} — ${msg.subject}`); return push(msg); };
+  return box;
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -93,6 +108,10 @@ function handleStatic(req, res, url) {
 http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   try {
+    if (url.pathname === '/__dev/outbox') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify((env.EMAIL_OUTBOX || []).map((m) => ({ to: m.to, subject: m.subject, html: m.html }))));
+    }
     if (url.pathname.startsWith('/api/')) await handleApi(req, res, url);
     else handleStatic(req, res, url);
   } catch (err) {

@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  buildObligations, complianceScore, checkInvariants, tierOf, reqsOf, totals, arrearsSummary, fundBalances,
+  buildObligations, complianceScore, checkInvariants, tierOf, reqsOf, totals, arrearsSummary, fundBalances, setupSteps, fmtDate,
   todayIso, fmtMoney, lotLabel, thresholds, TIER_DEFS, currentFy, lastAgm, addMonths,
 } from '../../oc-core/src/index.js';
 import { live, demo } from './store.js';
@@ -59,6 +59,9 @@ function Dashboard() {
   const last = lastAgm(oc);
   const th = thresholds(oc);
   const myLot = oc.lots.find((l) => l.id === lotId);
+  const steps = useMemo(() => setupSteps(oc, today), [oc, today]);
+  const stepsDone = steps.filter((x) => x.done).length;
+  const settingUp = role === 'admin' && !oc.settings.onboardingDismissed && stepsDone < steps.length;
 
   return (
     <>
@@ -67,21 +70,25 @@ function Dashboard() {
         actions={role === 'admin' && <Button kind="primary" onClick={() => go('assistant')}>Ask AiStrata</Button>} />
 
       <div className="stats">
-        <Stat label="Compliance health" value={`${score}%`} sub={`${open.length} item${open.length === 1 ? '' : 's'} need attention`} tone={score >= 90 ? 'green' : score >= 70 ? 'amber' : 'red'} />
+        {settingUp
+          ? <Stat label="Getting set up" value={`${stepsDone} of ${steps.length}`} sub="Finish the checklist below" />
+          : <Stat label="Compliance health" value={`${score}%`} sub={`${open.length} item${open.length === 1 ? '' : 's'} need attention`} tone={score >= 90 ? 'green' : score >= 70 ? 'amber' : 'red'} />}
         <Stat label="Cash at bank" value={fmtMoney(bal.total)} sub={`Admin ${fmtMoney(bal.admin)}${bal.maintenance ? ` · Maintenance ${fmtMoney(bal.maintenance)}` : ''}`} />
         <Stat label="Fees overdue" value={fmtMoney(arrears.cents)} sub={arrears.count ? `${arrears.count} instalment(s)` : 'Everyone is up to date'} tone={arrears.cents ? 'red' : 'green'} />
         <Stat label="Next AGM due by" value={tier === 5 ? 'Not required' : last ? <D d={addMonths(last.date, 15)} /> : 'Schedule one'} sub={last ? `Last held ${last.date}` : 'No AGM recorded'} />
       </div>
+
+      {settingUp && <SetupChecklist steps={steps} />}
 
       <div className="grid2">
         <Card title="What needs doing" action={<Button size="sm" onClick={() => go('compliance')}>Full calendar</Button>} pad={false}>
           {open.length ? (
             <ul className="todo">
               {open.slice(0, 8).map((o) => (
-                <li key={o.key} onClick={() => go(o.route || 'compliance')}>
+                <li key={o.key}><a href={`#/${o.route || 'compliance'}`}>
                   <Badge status={o.status} />
-                  <div><strong>{o.title}</strong><div className="muted small">{o.due ? <>Due <D d={o.due} /> · </> : ''}{o.ref}</div></div>
-                </li>
+                  <div><strong>{o.title}</strong><div className="muted small">{[o.due && `Due ${fmtDate(o.due)}`, o.ref].filter(Boolean).join(' · ')}</div></div>
+                </a></li>
               ))}
             </ul>
           ) : <Empty title="You're all caught up">Nothing is overdue or due in the next 30 days.</Empty>}
@@ -113,11 +120,30 @@ function Dashboard() {
       <Card title="Recent activity" pad={false}>
         <ul className="activity">
           {[...oc.audit].reverse().slice(0, 8).map((a, i) => (
-            <li key={i}><span className="muted small nowrap">{a.at.slice(0, 10)}</span><span>{a.summary}</span><span className="muted small">{a.by}</span></li>
+            <li key={i}><span className="muted small nowrap">{fmtDate(a.at.slice(0, 10))}</span><span>{a.summary}</span><span /></li>
           ))}
         </ul>
       </Card>
     </>
+  );
+}
+
+function SetupChecklist({ steps }) {
+  const { run } = useOc();
+  const next = steps.find((x) => !x.done);
+  return (
+    <Card title="Getting started" action={<Button size="sm" onClick={() => run('dismissOnboarding', { dismissed: true })}>Hide checklist</Button>} pad={false}>
+      <ol className="setup">
+        {steps.map((x) => (
+          <li key={x.key} className={cx(x.done && 'done', x === next && 'next')}>
+            <span className="setup-mark" aria-hidden="true">{x.done ? '✓' : ''}</span>
+            <div><strong>{x.title}</strong><div className="muted small">{x.why}</div></div>
+            {!x.done && <a className={cx('btn', 'btn-sm', x === next ? 'btn-primary' : 'btn-secondary')} href={`#/${x.route}`}>{x === next ? 'Start' : 'Open'}<span className="sr-only"> — {x.title}</span></a>}
+            {x.done && <span className="sr-only">done</span>}
+          </li>
+        ))}
+      </ol>
+    </Card>
   );
 }
 
@@ -203,6 +229,25 @@ function CompliancePage() {
 
 // ------------------------------------------------------------ shell
 
+const ICON = Object.fromEntries(NAV.map(([k, , d]) => [k, d]));
+const LABEL = Object.fromEntries(NAV.map(([k, l]) => [k, l]));
+// Grouped navigation. Owners get a shorter menu focused on what they do.
+const ADMIN_GROUPS = [
+  [null, ['dashboard', 'compliance']],
+  ['Money', ['levies', 'money']],
+  ['Decisions', ['meetings']],
+  ['Property', ['repairs', 'insurance']],
+  ['Records', ['register', 'documents', 'certificates', 'disputes']],
+  ['Help', ['assistant', 'settings']],
+];
+const OWNER_GROUPS = [
+  [null, ['dashboard', 'levies', 'meetings']],
+  ['Property', ['repairs', 'insurance']],
+  ['Records', ['register', 'documents', 'disputes', 'compliance', 'money']],
+  ['Help', ['assistant', 'settings']],
+];
+const OWNER_LABELS = { levies: 'My fees', money: 'OC accounts', compliance: 'OC obligations' };
+
 function Shell({ store, session, onSwitch, onSignOut }) {
   const [route] = useHashRoute();
   const toast = useToast();
@@ -222,30 +267,61 @@ function Shell({ store, session, onSwitch, onSignOut }) {
     }
   }, [state.oc, store, toast]);
 
-  const ctx = { ...state, today, run, store, toast, setOc: (oc) => setState((s) => ({ ...s, oc })) };
+  // Email a notice/invitation through the server, which validates, sends and records it.
+  const send = useCallback(async (kind, payload) => {
+    try {
+      const out = await store.send(state.oc, kind, payload);
+      setState((s) => ({ ...s, oc: out.oc }));
+      const r = out.result || {};
+      toast(`${r.summary}${r.postLots?.length ? ` — post a printed copy to ${r.postLots.join(', ')}` : ''}`, r.postLots?.length ? 'warn' : 'ok');
+      return r;
+    } catch (err) {
+      if (err.latest) setState((s) => ({ ...s, oc: err.latest }));
+      throw err;
+    }
+  }, [state.oc, store, toast]);
+
+  useEffect(() => {
+    if (!navOpen) return undefined;
+    const onKey = (e) => e.key === 'Escape' && setNavOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [navOpen]);
+
+  const ctx = { ...state, today, run, send, store, toast, emailEnabled: Boolean(state.emailEnabled), setOc: (oc) => setState((s) => ({ ...s, oc })) };
   const pages = {
     dashboard: Dashboard, compliance: CompliancePage, levies: LeviesPage, money: MoneyPage, meetings: MeetingsPage,
     register: RegisterPage, insurance: InsurancePage, repairs: RepairsPage, certificates: CertificatesPage,
     disputes: DisputesPage, documents: DocumentsPage, assistant: AssistantPage, settings: SettingsPage,
   };
   const Page = pages[route] || Dashboard;
+  const admin = state.role === 'admin';
+  const groups = admin ? ADMIN_GROUPS : OWNER_GROUPS;
+  const label = (k) => (!admin && OWNER_LABELS[k]) || LABEL[k];
   const overdue = useMemo(() => buildObligations(state.oc, today).filter((o) => o.status === 'overdue').length, [state.oc, today]);
+  useEffect(() => { document.title = `${label(route) || 'Home'} — ${state.oc.profile.name || 'AiStrata'}`; }, [route, state.oc.profile.name]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <OcCtx.Provider value={ctx}>
+      <a className="skip" href="#main">Skip to content</a>
       <div className={cx('shell', navOpen && 'nav-open')}>
-        <aside className="side">
+        <aside className="side" id="sidenav" aria-label="Portal navigation">
           <div className="brand"><span className="logo">Ai</span><span>AiStrata</span><span className="brand-tag">Self-managed</span></div>
           <button className="oc-switch" onClick={onSwitch} title="Switch owners corporation">
             <strong>{state.oc.profile.name || 'Untitled OC'}</strong>
-            <span>{state.oc.profile.planNumber} · {state.role}</span>
+            <span>{state.oc.profile.planNumber} · {admin ? 'administrator' : 'owner'}</span>
           </button>
           <nav>
-            {NAV.map(([k, label, d]) => (
-              <a key={k} href={`#/${k}`} className={cx('nav', route === k && 'on')} onClick={() => setNavOpen(false)}>
-                <Icon d={d} /><span>{label}</span>
-                {k === 'compliance' && overdue > 0 && <span className="dot">{overdue}</span>}
-              </a>
+            {groups.map(([title, keys]) => (
+              <div key={title || 'main'} className="nav-group">
+                {title && <div className="nav-h">{title}</div>}
+                {keys.map((k) => (
+                  <a key={k} href={`#/${k}`} aria-current={route === k ? 'page' : undefined} className={cx('nav', route === k && 'on')} onClick={() => setNavOpen(false)}>
+                    <Icon d={ICON[k]} /><span>{label(k)}</span>
+                    {k === 'compliance' && admin && overdue > 0 && <span className="dot" aria-label={`${overdue} overdue`}>{overdue}</span>}
+                  </a>
+                ))}
+              </div>
             ))}
           </nav>
           <div className="side-f">
@@ -254,13 +330,14 @@ function Shell({ store, session, onSwitch, onSignOut }) {
               : <><span className="muted small">{state.email}</span><Button size="sm" onClick={onSignOut}>Sign out</Button></>}
           </div>
         </aside>
+        {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />}
         <div className="main">
           <div className="topbar">
-            <button className="burger" aria-label="Menu" onClick={() => setNavOpen((x) => !x)}>☰</button>
-            <span className="topbar-t">{state.oc.profile.name}</span>
+            <button className="burger" aria-label="Menu" aria-expanded={navOpen} aria-controls="sidenav" onClick={() => setNavOpen((x) => !x)}>☰</button>
+            <span className="topbar-t">{label(route) || 'Home'}</span>
           </div>
           {store.mode === 'demo' && <div className="demo-banner">You're exploring a demo 3-lot OC. Changes stay in this browser. <a href="/login.html?next=/oc/">Create a free account</a> to manage your own.</div>}
-          <main className="content"><Page /></main>
+          <main className="content" id="main" tabIndex={-1}><Page /></main>
           <footer className="foot muted small">General information based on the Owners Corporations Act 2006 (Vic) and Regulations 2018 — not legal advice. Check current approved forms and fee units at consumer.vic.gov.au.</footer>
         </div>
       </div>

@@ -33,9 +33,10 @@ export function buildObligations(oc, today = todayIso()) {
   const fy = currentFy(oc, today);
   const prevFy = financialYear(addDays(fy.start, -1), oc.settings.fyEnd);
   const completed = (key) => oc.completions?.[key];
-  const created = (oc.createdAt || '').slice(0, 10);
+  const created = oc.createdAt ? todayIso(new Date(oc.createdAt)) : ''; // Melbourne calendar date the OC was set up
   const push = (o) => {
-    if (o.due && created && o.due < created && !o.status) o = { ...o, due: addDays(created, 30), setup: true };
+    // Anything already due when the OC joined the portal is a set-up task: allow 30 days before calling it overdue.
+    if (o.due && created && o.due <= created) o = { ...o, due: addDays(created, 30), setup: true, status: o.status === 'overdue' ? undefined : o.status };
     const done = o.done ?? Boolean(completed(o.key));
     out.push({
       required: true,
@@ -158,6 +159,7 @@ export function buildObligations(oc, today = todayIso()) {
       const due = b.final.map((x) => addDays(x.st.nextActionDate, -1)).sort()[0];
       push({
         key: `final-notice-${lotId}-${b.final.map((x) => x.levy.id).sort().join('.')}`,
+        status: 'option',
         title: `Final notice available — ${lotLabel(oc, lotId)} owes ${fmtMoney(owing)}`,
         category: 'Arrears',
         ref: cite('s32'),
@@ -171,6 +173,7 @@ export function buildObligations(oc, today = todayIso()) {
     if (b.vcat.length) {
       push({
         key: `vcat-${lotId}-${b.vcat.map((x) => x.levy.id).sort().join('.')}`,
+        status: 'option',
         title: `VCAT recovery available — ${lotLabel(oc, lotId)} owes ${fmtMoney(sum(b.vcat, (x) => x.st.owingCents))}`,
         category: 'Arrears',
         ref: cite('s163', 's30'),
@@ -443,7 +446,7 @@ export function buildObligations(oc, today = todayIso()) {
     push({ key: `task-${task.id}`, title: task.title, category: 'Tasks', ref: '', why: task.note || '', how: '', due: task.due || null, required: false, route: 'dashboard', manual: true });
   }
 
-  const order = { overdue: 0, due_soon: 1, upcoming: 2, info: 3, done: 4, not_required: 5 };
+  const order = { overdue: 0, due_soon: 1, option: 2, upcoming: 3, info: 4, done: 5, not_required: 6 };
   return out
     .map((o) => (o.required === false && o.status === 'overdue' && o.category !== 'Arrears' && o.category !== 'Tasks' ? { ...o, status: 'due_soon' } : o))
     .sort((a, b) => order[a.status] - order[b.status] || String(a.due || '9999').localeCompare(String(b.due || '9999')));
@@ -453,7 +456,9 @@ export function complianceScore(obligations) {
   const req = obligations.filter((o) => o.required && o.status !== 'info');
   if (!req.length) return 100;
   const ok = req.filter((o) => o.status === 'done' || o.status === 'upcoming' || o.status === 'due_soon').length;
-  return Math.round((ok / req.length) * 100);
+  const score = Math.round((ok / req.length) * 100);
+  // Never show "healthy" while something required is overdue.
+  return req.some((o) => o.status === 'overdue') ? Math.min(score, 79) : score;
 }
 
 export function arrearsSummary(oc, today = todayIso()) {
@@ -499,4 +504,39 @@ export function insuranceRequirements(oc, today = todayIso()) {
       ? 'No common property and a unanimous resolution under s 63: owners arrange their own insurance.'
       : 'The OC must hold public liability cover for the common property — at least $20 million under the Regulations (s 60). This applies even where owners insure their own dwellings.',
   };
+}
+
+/**
+ * Getting-started checklist for a newly set-up OC, in the order things can be done.
+ * Each step: { key, title, why, route, done }.
+ */
+export function setupSteps(oc, today = todayIso()) {
+  const fy = currentFy(oc, today);
+  const t5 = tierOf(oc) === 5;
+  const b = budgetFor(oc, fy.label);
+  const ins = insuranceRequirements(oc, today);
+  const steps = [
+    { key: 'lots', title: 'Check every lot, owner and address for notices', why: 'The register drives fee shares, voting and who gets notices (s 147–148).', route: 'register',
+      done: oc.lots.length >= 2 && oc.lots.every((l) => (l.owners || []).some((o) => o.name && (o.postalAddress || o.email || o.hasEmail))) },
+    { key: 'officers', title: 'Record your chairperson and secretary', why: 'Someone must run meetings and keep records (s 98, s 99).', route: 'settings', done: Boolean(oc.officeHolders.chairpersonLotId) },
+    { key: 'bank', title: 'Record the OC bank account', why: 'Fee notices tell owners where to pay; the account must be in the OC’s name (s 27).', route: 'settings', done: Boolean(oc.profile.bank?.account && oc.profile.bank?.bsb) },
+    { key: 'invite', title: 'Invite the other owners to the portal', why: 'Owners can then see records, vote in ballots and report repairs.', route: 'settings', done: oc.members.length >= Math.min(2, oc.lots.length) },
+    { key: 'consent', title: 'Ask owners if they agree to receive notices by email', why: 'Notices can be emailed only to owners who agree; others get them by post.', route: 'register',
+      done: oc.lots.every((l) => (l.owners || []).some((o) => o.emailNotices || o.hasEmail === false) || l.noticeDelivery === 'agent') },
+    { key: 'insurance', title: t5 || (!ins.building && !ins.publicLiability) ? 'Note how shared structures are insured' : 'Record the OC’s insurance policy', why: t5 ? 'Two-lot OCs are exempt from compulsory OC insurance, but shared structures should still be insured.' : 'Building and public liability cover are compulsory (s 59, s 60).', route: 'insurance',
+      done: oc.insurance.length > 0 || (!ins.building && !ins.publicLiability && Boolean(oc.completions?.['setup-insurance'])) },
+    { key: 'opening', title: 'Enter the bank balance you are starting with', why: 'So the cash book and financial statements match the bank.', route: 'money', done: Boolean(oc.settings.openingBalance?.date) || oc.transactions.length > 0 },
+    { key: 'budget', title: `Prepare the FY ${fy.label} budget`, why: 'Fees are set from an approved budget (s 23).', route: 'money', done: Boolean(b) },
+    { key: 'approve', title: 'Approve the budget by ballot or at a meeting', why: 'Only an OC resolution can fix the fees.', route: 'meetings', done: b?.status === 'approved' },
+    { key: 'fees', title: 'Raise the fees and send fee notices', why: 'Each owner gets a fee notice with 28 days to pay (s 31).', route: 'levies', done: oc.levies.some((l) => (l.notices || []).some((n) => n.type === 'fee')) },
+  ];
+  if (!t5) steps.push({ key: 'agm', title: 'Schedule your next AGM', why: 'No more than 15 months between AGMs (s 69).', route: 'meetings', done: oc.meetings.some((m) => m.type === 'AGM') });
+  return steps;
+}
+
+/** Reminder digest: what to tell administrators about (overdue + due within 7 days, required items). */
+export function reminderItems(oc, today = todayIso()) {
+  return buildObligations(oc, today)
+    .filter((o) => o.status === 'overdue' || o.status === 'option' || (o.status === 'due_soon' && o.due && daysBetween(today, o.due) <= 7))
+    .map((o) => ({ key: o.key, title: o.title, due: o.due, status: o.status, ref: o.ref }));
 }

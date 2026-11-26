@@ -36,12 +36,12 @@ export function PageHeader({ title, sub, actions }) {
 
 const BADGE = {
   overdue: 'red', due_soon: 'amber', upcoming: 'blue', done: 'green', info: 'grey', paid: 'green', due: 'blue', scheduled: 'grey',
-  final_notice: 'red', vcat_eligible: 'red', passed: 'green', failed: 'red', interim: 'amber', interim_special: 'amber', open: 'blue',
+  option: 'blue', final_notice: 'red', vcat_eligible: 'red', passed: 'green', failed: 'red', interim: 'amber', interim_special: 'amber', open: 'blue',
   withdrawn: 'grey', draft: 'grey', notice_sent: 'blue', held: 'amber', minuted: 'green', reported: 'amber', quoting: 'blue',
   approved: 'blue', in_progress: 'blue', cancelled: 'grey', complaint: 'amber', meeting: 'amber', notice_to_rectify: 'red',
   cav: 'red', vcat: 'red', resolved: 'green', admin: 'blue', owner: 'grey', urgent: 'red', high: 'amber', normal: 'grey', low: 'grey',
 };
-const LABEL = { due_soon: 'Due soon', vcat_eligible: 'VCAT available', final_notice: 'Final notice', interim_special: 'Interim special', notice_sent: 'Notice sent', in_progress: 'In progress', notice_to_rectify: 'Notice to rectify' };
+const LABEL = { option: 'Option available', approved: 'Approved', draft: 'Draft', due_soon: 'Due soon', vcat_eligible: 'VCAT available', final_notice: 'Final notice', interim_special: 'Interim special', notice_sent: 'Notice sent', in_progress: 'In progress', notice_to_rectify: 'Notice to rectify' };
 
 export function Badge({ status, children }) {
   const tone = BADGE[status] || 'grey';
@@ -86,16 +86,33 @@ export function Check({ checked, onChange, label }) {
 
 export function Modal({ title, onClose, children, footer, wide }) {
   const ref = useRef(null);
+  const titleId = useRef(`m${Math.random().toString(36).slice(2, 8)}`).current;
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && onClose();
+    const onClose = () => closeRef.current();
+    const opener = document.activeElement;
+    const focusables = () => [...(ref.current?.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled])') || [])].filter((el) => el.offsetParent !== null || el === document.activeElement);
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+      if (e.key === 'Tab') { // keep keyboard focus inside the dialog
+        const els = focusables();
+        if (!els.length) return;
+        const first = els[0];
+        const last = els[els.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    };
     window.addEventListener('keydown', onKey);
-    ref.current?.querySelector('input,select,textarea,button')?.focus();
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    // Focus the first field in the body (not the close button).
+    (ref.current?.querySelector('.modal-b input:not([readonly]),.modal-b select,.modal-b textarea') || ref.current?.querySelector('.modal-f .btn-primary,.modal-f .btn-danger') || ref.current)?.focus();
+    return () => { window.removeEventListener('keydown', onKey); if (opener && opener.focus) opener.focus(); };
+  }, []); // run once when the dialog opens — not on every keystroke
   return (
     <div className="modal-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={cx('modal', wide && 'modal-wide')} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
-        <header className="modal-h"><h3>{title}</h3><button className="x" onClick={onClose} aria-label="Close">×</button></header>
+      <div className={cx('modal', wide && 'modal-wide')} role="dialog" aria-modal="true" aria-labelledby={titleId} ref={ref} tabIndex={-1}>
+        <header className="modal-h"><h3 id={titleId}>{title}</h3><button className="x" onClick={onClose} aria-label="Close">×</button></header>
         <div className="modal-b">{children}</div>
         {footer && <footer className="modal-f">{footer}</footer>}
       </div>
@@ -171,10 +188,16 @@ export function Table({ cols, rows, empty, onRow, rowKey = (r) => r.id }) {
 }
 
 export function Tabs({ tabs, value, onChange }) {
+  const move = (e, i) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    const j = (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    onChange(tabs[j][0]);
+    e.currentTarget.parentElement.children[j]?.focus();
+  };
   return (
     <div className="tabs" role="tablist">
-      {tabs.map(([k, l]) => (
-        <button key={k} role="tab" aria-selected={value === k} className={cx('tab', value === k && 'on')} onClick={() => onChange(k)}>{l}</button>
+      {tabs.map(([k, l], i) => (
+        <button key={k} role="tab" aria-selected={value === k} tabIndex={value === k ? 0 : -1} className={cx('tab', value === k && 'on')} onClick={() => onChange(k)} onKeyDown={(e) => move(e, i)}>{l}</button>
       ))}
     </div>
   );
@@ -188,28 +211,40 @@ export function ToastHost({ children }) {
   const push = (text, tone = 'ok') => {
     const id = Math.random();
     setItems((x) => [...x, { id, text, tone }]);
-    setTimeout(() => setItems((x) => x.filter((i) => i.id !== id)), tone === 'err' ? 7000 : 3500);
+    setTimeout(() => setItems((x) => x.filter((i) => i.id !== id)), tone === 'ok' ? 6000 : 12000);
   };
+  const close = (id) => setItems((x) => x.filter((i) => i.id !== id));
+  useEffect(() => {
+    const on = (e) => push(e.detail, 'warn');
+    window.addEventListener('oc-toast', on);
+    return () => window.removeEventListener('oc-toast', on);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <div className="toasts" aria-live="polite">{items.map((t) => <div key={t.id} className={`toast toast-${t.tone}`}>{t.text}</div>)}</div>
+      <div className="toasts" role="status" aria-live="polite">{items.map((t) => <div key={t.id} className={`toast toast-${t.tone}`}><span>{t.text}</span><button className="toast-x" aria-label="Dismiss" onClick={() => close(t.id)}>×</button></div>)}</div>
     </ToastCtx.Provider>
   );
 }
 
 /** Open a generated HTML document in a new tab for printing / saving as PDF. */
-export function openDocument(html) {
-  const blob = new Blob([html.replace('</body>', '<script>setTimeout(()=>window.print(),400)<\/script></body>')], { type: 'text/html' });
+/** Open a generated document in a new tab with a Print / Save as PDF bar (no automatic printing). */
+export function openDocument(html, name = 'document') {
+  const bar = '<div class="noprint" style="position:sticky;top:0;background:#111418;color:#fff;padding:10px 16px;display:flex;gap:12px;align-items:center;font:14px system-ui,sans-serif;z-index:9">'
+    + '<span style="flex:1">Check the document, then print it or choose “Save as PDF” in the print dialog.</span>'
+    + '<button onclick="window.print()" style="font:inherit;font-weight:600;background:#2563EB;color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer">Print / Save as PDF</button></div>';
+  const doc = html.replace(/<body([^>]*)>/, `<body$1>${bar}`);
+  const blob = new Blob([doc], { type: 'text/html' });
   const url = URL.createObjectURL(blob);
   const w = window.open(url, '_blank');
   if (!w) {
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'document.html';
+    a.download = `${String(name).replace(/[^\w.-]+/g, '-').slice(0, 60) || 'document'}.html`;
     a.click();
+    window.dispatchEvent(new CustomEvent('oc-toast', { detail: 'Pop-ups are blocked, so the document was downloaded instead — open it from your downloads.' }));
   }
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
 }
 
 export function downloadCsv(name, rows) {

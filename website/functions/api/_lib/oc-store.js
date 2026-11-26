@@ -210,7 +210,7 @@ export async function joinOc(env, user, ocId, token) {
   delete m.inviteExpires;
   oc.version += 1;
   oc.updatedAt = new Date().toISOString();
-  oc.audit.push({ at: oc.updatedAt, by: user.id, type: 'joined', summary: `A ${m.role} joined the portal${m.lotId ? ` (${lotLabel(oc, m.lotId)})` : ''}` });
+  oc.audit.push({ at: oc.updatedAt, by: user.id, type: 'joined', summary: `${m.role === 'admin' ? 'An administrator' : 'An owner'} joined the portal${m.lotId ? ` (${lotLabel(oc, m.lotId)})` : ''}` });
   await putOc(env, oc);
   await addToList(env, K_USEROCS + user.id, oc.id);
   return { oc, member: m };

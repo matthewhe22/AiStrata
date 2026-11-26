@@ -33,7 +33,7 @@ export function RegisterPage() {
             { h: 'Lot', r: (l) => <><strong>{l.number}</strong><div className="muted small">{l.unit}</div></> },
             { h: 'Owner(s)', r: (l) => <>{ownerNames(l)}<div className="muted small">{(l.owners || []).map((o) => o.email).filter(Boolean).join(', ')}</div></> },
             { h: 'Address for service', r: (l) => <span className="small">{(l.owners || []).map((o) => o.postalAddress).filter(Boolean).join('; ')}</span> },
-            { h: 'Notices to', r: (l) => (l.noticeDelivery === 'agent' && l.agent ? `Agent: ${l.agent.name}` : 'Owner') },
+            { h: 'Notices to', r: (l) => (l.noticeDelivery === 'agent' && l.agent ? `Agent: ${l.agent.name}` : (l.owners || []).some((o) => o.emailNotices) ? 'Owner — email' : 'Owner — post') },
             { h: 'Entitlement', n: true, r: (l) => l.entitlement },
             { h: 'Liability', n: true, r: (l) => l.liability },
           ]} />
@@ -54,14 +54,14 @@ function LotModal({ lot, onClose }) {
   const [f, setF] = useState({
     number: lot?.number || String(oc.lots.length + 1), unit: lot?.unit || '', entitlement: lot?.entitlement ?? '', liability: lot?.liability ?? '',
     name: o.name || '', email: o.email || '', phone: o.phone || '', postalAddress: o.postalAddress || '',
-    name2: o2.name || '', email2: o2.email || '',
+    name2: o2.name || '', email2: o2.email || '', consent: Boolean(o.emailNotices), consent2: Boolean(o2.emailNotices),
     agentName: lot?.agent?.name || '', agentEmail: lot?.agent?.email || '', noticeDelivery: lot?.noticeDelivery || 'owner', occupancy: lot?.occupancy || 'owner',
     sale: false, settlementDate: '', occupiable: lot ? lot.occupiable !== false : true,
   });
   const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const submit = () => run('upsertLot', {
     id: lot?.id, number: f.number, unit: f.unit, entitlement: Number(f.entitlement), liability: Number(f.liability),
-    owners: [{ name: f.name, email: f.email, phone: f.phone, postalAddress: f.postalAddress }, ...(f.name2 || f.email2 ? [{ name: f.name2, email: f.email2, postalAddress: f.postalAddress }] : [])],
+    owners: [{ name: f.name, email: f.email, phone: f.phone, postalAddress: f.postalAddress, emailNotices: f.consent }, ...(f.name2 || f.email2 ? [{ name: f.name2, email: f.email2, postalAddress: f.postalAddress, emailNotices: f.consent2 }] : [])],
     agent: f.agentName ? { name: f.agentName, email: f.agentEmail } : null, noticeDelivery: f.noticeDelivery, occupancy: f.occupancy, occupiable: f.occupiable,
     ownershipChange: f.sale ? { settlementDate: f.settlementDate } : undefined,
   });
@@ -75,8 +75,10 @@ function LotModal({ lot, onClose }) {
       <Field label="Owner email"><Input type="email" value={f.email} onChange={s('email')} /></Field>
       <Field label="Phone"><Input value={f.phone} onChange={s('phone')} /></Field>
       <Field label="Address for service of notices"><Input value={f.postalAddress} onChange={s('postalAddress')} /></Field>
+      <div className="field-wide"><Check checked={f.consent} onChange={s('consent')} label="This owner has agreed in writing to receive notices by email (Electronic Transactions (Victoria) Act 2000)" /></div>
       <Field label="Joint owner (optional)"><Input value={f.name2} onChange={s('name2')} /></Field>
       <Field label="Joint owner email"><Input type="email" value={f.email2} onChange={s('email2')} /></Field>
+      {(f.name2 || f.email2) && <div className="field-wide"><Check checked={f.consent2} onChange={s('consent2')} label="Joint owner agrees to receive notices by email" /></div>}
       <Field label="Managing agent (owner's property manager)"><Input value={f.agentName} onChange={s('agentName')} /></Field>
       <Field label="Agent email"><Input type="email" value={f.agentEmail} onChange={s('agentEmail')} /></Field>
       <Field label="Send fee notices to"><Select value={f.noticeDelivery} onChange={s('noticeDelivery')} options={[['owner', 'Owner'], ['agent', 'Agent (if the owner authorised it)']]} /></Field>
@@ -430,7 +432,7 @@ function DocModal({ onClose }) {
 
 // ============================================================ Settings
 export function SettingsPage() {
-  const { oc, role, run, userId, today, store } = useOc();
+  const { oc, role, run, send, userId, today, store, emailEnabled } = useOc();
   const [link, setLink] = useState(null);
   const [arr, setArr] = useState(null);
   const admin = isAdmin(role);
@@ -462,7 +464,7 @@ export function SettingsPage() {
             <li>Committee <Ref>s 100</Ref>: {o.committeeLotIds?.length ? o.committeeLotIds.map((id) => lotLabel(oc, id)).join(', ') : `none (${req.committee})`}</li>
           </ul>
         </Card>
-        <Card title="Fees & compliance settings" action={admin && <Button size="sm" onClick={() => setSet({ fyEnd: oc.settings.fyEnd, feeFrequency: oc.settings.feeFrequency, rate: oc.settings.penaltyInterest?.rate ?? 10, enabled: Boolean(oc.settings.penaltyInterest?.enabled), resolutionId: oc.settings.penaltyInterest?.resolutionId || '', feeUnitValue: oc.settings.feeUnit.value, feeUnitYear: oc.settings.feeUnit.year, insuranceReminderDays: oc.settings.insuranceReminderDays, auditOptIn: oc.settings.auditOptIn, maintenancePlanOptIn: oc.settings.maintenancePlanOptIn })}>Edit</Button>}>
+        <Card title="Fees & compliance settings" action={admin && <Button size="sm" onClick={() => setSet({ fyEnd: oc.settings.fyEnd, feeFrequency: oc.settings.feeFrequency, rate: oc.settings.penaltyInterest?.rate ?? 10, enabled: Boolean(oc.settings.penaltyInterest?.enabled), resolutionId: oc.settings.penaltyInterest?.resolutionId || '', feeUnitValue: oc.settings.feeUnit.value, feeUnitYear: oc.settings.feeUnit.year, insuranceReminderDays: oc.settings.insuranceReminderDays, auditOptIn: oc.settings.auditOptIn, maintenancePlanOptIn: oc.settings.maintenancePlanOptIn, remindersEnabled: oc.settings.remindersEnabled !== false })}>Edit</Button>}>
           <ul className="facts">
             <li>Financial year ends {oc.settings.fyEnd.split('-').reverse().join('/')} (FY {financialYear(new Date().toISOString().slice(0, 10), oc.settings.fyEnd).label})</li>
             <li>Fees paid {oc.settings.feeFrequency}</li>
@@ -498,9 +500,17 @@ export function SettingsPage() {
           </ul>
         </Card>
       </div>
-      <Card title="Audit trail" pad={false}>
-        <ul className="activity">{[...oc.audit].reverse().slice(0, 50).map((a, i) => <li key={i}><span className="muted small nowrap">{a.at.slice(0, 16).replace('T', ' ')}</span><span>{a.summary}</span></li>)}</ul>
-      </Card>
+      {admin && (oc.emailLog || []).length > 0 && (
+        <Card title="Emails sent by the portal" pad={false}>
+          <Table rowKey={(e) => e.at + e.to + e.subject} rows={[...oc.emailLog].reverse().slice(0, 30)} cols={[
+            { h: 'When', r: (e) => <D d={e.at.slice(0, 10)} /> },
+            { h: 'What', r: (e) => e.subject },
+            { h: 'To', r: (e) => (e.status === 'post' ? `${lotLabel(oc, e.lotId)} — needs a printed copy` : e.to) },
+            { h: 'Status', r: (e) => <Badge status={e.status === 'sent' ? 'passed' : e.status === 'post' ? 'due_soon' : 'failed'}>{e.status === 'post' ? 'Post it' : e.status}</Badge> },
+          ]} />
+        </Card>
+      )}
+      <AuditTrail audit={oc.audit} />
       {link && <FormModal title="Invitation link" submitLabel="Done" onClose={() => setLink(null)} onSubmit={async () => {}}>
         <p className="field-wide">Send this private link to the person you invited (email, text message). It works <strong>once</strong> and expires in 14 days. Anyone with the link can join as this member, so don't post it publicly.</p>
         <div className="field-wide row"><input className="inp" readOnly value={link} onFocus={(e) => e.target.select()} aria-label="Invitation link" />
@@ -535,12 +545,18 @@ export function SettingsPage() {
         <Field label="Elected on"><Input type="date" value={oh.electedAt} onChange={(v) => setOh((x) => ({ ...x, electedAt: v }))} /></Field>
         <div className="field-wide"><span className="field-l">Committee members (optional for tier 4/5)</span>{oc.lots.map((l) => <Check key={l.id} checked={oh.committeeLotIds.includes(l.id)} onChange={(c) => setOh((x) => ({ ...x, committeeLotIds: c ? [...x.committeeLotIds, l.id] : x.committeeLotIds.filter((i) => i !== l.id) }))} label={lotLabel(oc, l.id)} />)}</div>
       </FormModal>}
-      {mem && <FormModal title="Invite to the portal" onClose={() => setMem(null)} submitLabel="Create invitation link" onSubmit={async () => { const r = await run('setMember', mem); if (r?.inviteToken) setLink(`${window.location.origin}/oc/?join=${oc.id}.${r.inviteToken}`); }}>
+      {mem && <FormModal title="Invite to the portal" onClose={() => setMem(null)} submitLabel={emailEnabled && mem.email ? 'Email the invitation' : 'Create invitation link'}
+        onSubmit={async () => {
+          if (emailEnabled && mem.email) { await send('invite', { email: mem.email, label: mem.label || mem.email, role: mem.role, lotId: mem.lotId || null }); return; }
+          const r = await run('setMember', mem);
+          if (r?.inviteToken) setLink(`${window.location.origin}/oc/?join=${oc.id}.${r.inviteToken}`);
+        }}>
         <Field label="Name (so you recognise them)" wide hint="Only administrators see this. No email is sent — you'll get a link to send them."><Input value={mem.label} onChange={(v) => setMem((x) => ({ ...x, label: v }))} /></Field>
+        <Field label="Email (optional)" wide hint={emailEnabled ? 'We email them a private link. Leave blank to get a link you send yourself.' : 'Email sending is not switched on — you will get a link to send yourself.'}><Input type="email" value={mem.email || ''} onChange={(v) => setMem((x) => ({ ...x, email: v }))} /></Field>
         <Field label="Role"><Select value={mem.role} onChange={(v) => setMem((x) => ({ ...x, role: v }))} options={[['owner', 'Owner (view, vote, report)'], ['admin', 'Administrator (office holder)']]} /></Field>
         <Field label="Lot"><Select value={mem.lotId} onChange={(v) => setMem((x) => ({ ...x, lotId: v }))} options={lotOpts} /></Field>
       </FormModal>}
-      {set && <FormModal title="Fees & compliance settings" onClose={() => setSet(null)} onSubmit={() => run('updateSettings', { fyEnd: set.fyEnd, feeFrequency: set.feeFrequency, insuranceReminderDays: set.insuranceReminderDays, auditOptIn: set.auditOptIn, maintenancePlanOptIn: set.maintenancePlanOptIn, feeUnit: { value: set.feeUnitValue, year: set.feeUnitYear }, penaltyInterest: { enabled: set.enabled, rate: set.rate, resolutionId: set.resolutionId || null } })}>
+      {set && <FormModal title="Fees & compliance settings" onClose={() => setSet(null)} onSubmit={() => run('updateSettings', { fyEnd: set.fyEnd, feeFrequency: set.feeFrequency, insuranceReminderDays: set.insuranceReminderDays, auditOptIn: set.auditOptIn, maintenancePlanOptIn: set.maintenancePlanOptIn, remindersEnabled: set.remindersEnabled, feeUnit: { value: set.feeUnitValue, year: set.feeUnitYear }, penaltyInterest: { enabled: set.enabled, rate: set.rate, resolutionId: set.resolutionId || null } })}>
         <Field label="Financial year ends"><Select value={set.fyEnd} onChange={(v) => setSet((x) => ({ ...x, fyEnd: v }))} options={[['06-30', '30 June'], ['12-31', '31 December'], ['03-31', '31 March'], ['09-30', '30 September']]} /></Field>
         <Field label="Fee instalments"><Select value={set.feeFrequency} onChange={(v) => setSet((x) => ({ ...x, feeFrequency: v }))} options={[['quarterly', 'Quarterly'], ['half-yearly', 'Half-yearly'], ['annual', 'Annually'], ['monthly', 'Monthly']]} /></Field>
         <div className="field-wide"><Check checked={set.enabled} onChange={(v) => setSet((x) => ({ ...x, enabled: v }))} label="Charge interest on overdue fees (needs an OC resolution, s 29)" /></div>
@@ -552,8 +568,20 @@ export function SettingsPage() {
         <div className="field-wide">
           <Check checked={set.auditOptIn} onChange={(v) => setSet((x) => ({ ...x, auditOptIn: v }))} label="We have resolved to have our accounts audited or reviewed (optional, s 35)" />
           <Check checked={set.maintenancePlanOptIn} onChange={(v) => setSet((x) => ({ ...x, maintenancePlanOptIn: v }))} label="We keep a maintenance plan (optional, s 36)" />
+          <Check checked={set.remindersEnabled} onChange={(v) => setSet((x) => ({ ...x, remindersEnabled: v }))} label="Email administrators reminders when something is overdue or due within a week" />
         </div>
       </FormModal>}
     </>
+  );
+}
+
+function AuditTrail({ audit }) {
+  const [n, setN] = useState(20);
+  const rows = [...audit].sort((a, b) => (a.at < b.at ? 1 : -1));
+  return (
+    <Card title="Activity log" pad={false}>
+      <ul className="activity">{rows.slice(0, n).map((a, i) => <li key={i}><span className="muted small nowrap"><D d={a.at.slice(0, 10)} /></span><span>{a.summary}</span><span /></li>)}</ul>
+      {rows.length > n && <div className="card-b"><Button size="sm" onClick={() => setN((x) => x + 30)}>Show more</Button></div>}
+    </Card>
   );
 }

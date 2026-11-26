@@ -1,0 +1,17 @@
+# Daily reminder trigger for the self-managed OC portal.
+# Calls POST <SITE_URL>/api/oc/digest with the shared CRON_SECRET; the Pages
+# Function decides what (if anything) to email. Kept separate from the
+# contact-form Worker so neither deployment can break the other.
+#
+# Deploy:  cd worker-reminders && npx wrangler deploy
+#          npx wrangler secret put CRON_SECRET   (same value as the Pages project secret)
+name = "aistrata-oc-reminders"
+main = "src/index.js"
+compatibility_date = "2026-10-10"
+
+[vars]
+SITE_URL = "https://strataflow.work"
+
+[triggers]
+# 21:30 UTC = 8:30am Melbourne in summer (AEDT), 7:30am in winter (AEST).
+crons = ["30 21 * * *"]

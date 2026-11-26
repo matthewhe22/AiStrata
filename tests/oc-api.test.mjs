@@ -18,6 +18,7 @@ class KV {
   async get(k, t) { const v = this.m.get(k); return v == null ? null : t === 'json' ? JSON.parse(v) : v; }
   async put(k, v) { this.m.set(k, String(v)); }
   async delete(k) { this.m.delete(k); }
+  async list({ prefix = '' } = {}) { return { keys: [...this.m.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }; }
 }
 
 const env = { SF_KV: new KV(), SESSION_SECRET: 'test' };

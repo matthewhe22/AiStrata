@@ -35,8 +35,8 @@ export function buildDemoOc(today = todayIso()) {
   }, firstDay);
   run('updateSettings', { feeFrequency: 'quarterly', openingBalance: { date: prevFy.start, admin: '4250.00', maintenance: '0' } }, firstDay);
 
-  const l1 = run('upsertLot', { number: '1', unit: '1/14 Wattle Grove', entitlement: 40, liability: 40, owners: [{ name: 'Priya Raman', email: 'priya@example.com', phone: '0400 111 222', postalAddress: '1/14 Wattle Grove, Box Hill VIC 3128' }] }, firstDay).id;
-  const l2 = run('upsertLot', { number: '2', unit: '2/14 Wattle Grove', entitlement: 30, liability: 30, owners: [{ name: 'Tom & Grace Nguyen', email: 'nguyen.family@example.com', postalAddress: '2/14 Wattle Grove, Box Hill VIC 3128' }] }, firstDay).id;
+  const l1 = run('upsertLot', { number: '1', unit: '1/14 Wattle Grove', entitlement: 40, liability: 40, owners: [{ name: 'Priya Raman', email: 'priya@example.com', phone: '0400 111 222', postalAddress: '1/14 Wattle Grove, Box Hill VIC 3128', emailNotices: true }] }, firstDay).id;
+  const l2 = run('upsertLot', { number: '2', unit: '2/14 Wattle Grove', entitlement: 30, liability: 30, owners: [{ name: 'Tom & Grace Nguyen', email: 'nguyen.family@example.com', postalAddress: '2/14 Wattle Grove, Box Hill VIC 3128', emailNotices: true }] }, firstDay).id;
   const l3 = run('upsertLot', { number: '3', unit: '3/14 Wattle Grove', entitlement: 30, liability: 30, owners: [{ name: 'Daniel Okafor', email: 'daniel.o@example.com', postalAddress: '22 Station St, Ringwood VIC 3134' }], occupancy: 'tenant', agent: { name: 'Eastside Property Management', email: 'pm@eastside.example.com' }, noticeDelivery: 'owner' }, firstDay).id;
 
   // Insurance (combined residential strata policy) + valuation

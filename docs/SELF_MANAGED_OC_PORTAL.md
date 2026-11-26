@@ -28,6 +28,9 @@ Live path: `https://strataflow.work/oc/` · demo with no sign-in: `/oc/?demo=1`.
 | **OC certificates** | Request register, fee capped at the statutory maximum for the turnaround, 10-business-day deadline from payment, certificate generated from records with the required attachments list; fee posts to the cash book. | s 151 |
 | **Disputes** | Grievance procedure (model rule 6), notice to rectify, final notice, CAV, VCAT — each step dated; reported to the AGM. | s 152–159 |
 | **Documents** | Records vault (PDF/images/Office up to 5 MB, or links), 7-year retention warning on delete. | s 144–146 |
+| **Email** | Invitations, fee and final notices, AGM/SGM notice packs, ballots, minutes and s 97 notices can be emailed from the portal. The underlying step is validated first (e.g. no final notice before s 32 allows it), and notices go only to owners who agreed to receive them by email — the portal lists who needs a printed copy. Every email is logged (administrators only). | s 31, 32, 72, 85, 97; Electronic Transactions (Victoria) Act 2000 |
+| **Reminders** | A daily cron Worker asks the portal to email administrators what is overdue or due within 7 days — weekly, or immediately when something new becomes overdue; silent when nothing is due. Can be turned off per OC. | — |
+| **Getting started** | New OCs see an ordered set-up checklist (register, office holders, bank, invites, email consent, insurance, opening balance, budget, approval, fees, AGM) instead of a compliance score; anything already due on the day the OC joined gets 30 days before it shows as overdue. | — |
 | **Ask AiStrata** | Q&A grounded in the Act and the OC's own data. Uses Claude when `ANTHROPIC_API_KEY` is configured; otherwise a deterministic rules engine with section citations that declines to guess. | — |
 | **Access** | Administrators (office holders) change records; owners view records, vote in ballots for their own lot, report repairs and raise complaints. People join only through a **single-use invite link** (expires after 14 days) — an email address never grants access. Owners get an allowlisted view: other owners' contact details, previous owners, other people's complaints and who-did-what are hidden. Full audit trail with no personal details in summaries. | s 146 |
 | **Proxies** | Proxy register: individual only, prescribed form confirmed, effective from the first meeting after delivery, lapses after 12 months, one other owner per proxy holder in OCs of ≤ 20 lots, no proxies held by owners in arrears. | s 89C, 89D |
@@ -123,7 +126,12 @@ before uploading. Project settings needed (Pages → Settings):
 1. **KV binding** `SF_KV` (already used by accounts).
 2. **Compatibility flag** `nodejs_compat` (already required by the auth Functions).
 3. **Secret** `SESSION_SECRET` (already set).
-4. *(Optional)* **Secret** `ANTHROPIC_API_KEY` — enables Claude answers (model `claude-opus-5-5`,
+4. **Email** (optional — without it the portal shows print + "record as given" only):
+   - Secret `RESEND_API_KEY` (resend.com) and variable `EMAIL_FROM`, e.g. `AiStrata <notices@strataflow.work>` — verify the sending domain in Resend (SPF/DKIM DNS records on the Cloudflare zone).
+   - Variable `SITE_URL` = `https://strataflow.work` (used in invitation links).
+   - Cloudflare Email Routing's `send_email` binding is not used: it can only deliver to addresses verified in the account.
+5. **Reminders** (optional): secret `CRON_SECRET` on the Pages project, then deploy `worker-reminders/` (`npx wrangler deploy`, `npx wrangler secret put CRON_SECRET` with the same value). It calls `POST /api/oc/digest` daily at 21:30 UTC.
+6. *(Optional)* **Secret** `ANTHROPIC_API_KEY` — enables Claude answers (model `claude-opus-5-5`,
    server-side refusal fallback on). Only a data-minimised snapshot is sent: no owner emails,
    phone numbers or bank details. Without the key the rules engine answers.
 
@@ -137,13 +145,14 @@ Four reviews (lot owner, engineer, UX designer, Victorian OC manager) found gaps
 - **Integrity:** a meeting can only be recorded as held after a recorded notice and the 14-day period, and its date becomes the date it was held; meeting votes are recorded at/after the meeting; admins entering another lot's ballot vote must record evidence or a ballot proxy; ballots cannot be force-closed early; motion templates with blanks are rejected; the arrears ladder and interest start only from a *recorded* fee notice; statements start at a mid-year opening balance and reconcile against the cash book independently; certificate fees post once; no payments on voided fees; exact decimal money parsing.
 - **Law (checked against AustLII):** s 7A(2) special = unanimous for two lots; s 97(1)/(1A) interim special resolutions (meeting and ballot), s 97(4) notice and s 97(5) petitions; s 78(4) challenge by SGM; s 89B(3) four-business-day rule; s 89C/89D proxy rules; s 24(4) special resolution above twice annual fees, s 24(2A) benefit and s 24(2B) particular-use allocation, s 24(5) urgent works; s 29 interest only by general-meeting resolution about interest, waiver decisions reported to the AGM; s 18 (as amended 2026) resolution type for VCAT proceedings; s 59–63 insurance logic incl. multi-level (s 61) and the s 61A/s 63 unanimous-resolution exceptions; s 66 first meeting within 6 months; tier counted on occupiable lots; AGM notice pack attaches statements, proposed budget, previous minutes and reports (s 72(2)); s 151 certificate adds funds, liabilities, contracts/services, register-inspection statement and last-AGM resolutions; additional-certificate fee caps; each resolution authorises one purpose (and one use for budgets/levies) and must be in force.
 
-Still open from the reviews (P2/P3): email delivery of invites/notices/reminders, onboarding checklist for new OCs, navigation grouping and accessibility fixes, Part 10 approved-form notices, rules workflow, essential-safety-measures register, repairs photos, and moving storage to Durable Objects.
+Round 2 added email delivery (invites, notices with consent, reminders), the getting-started checklist, grouped and role-specific navigation, and accessibility fixes (dialog focus/trap and focus return, a bug where dialogs re-focused the first field on every keystroke, WCAG AA colour contrast, visible focus rings, skip link, `aria-current`/`aria-expanded`/`aria-pressed`, keyboard tabs, dismissible toasts, mobile drawer with scrim and Escape, documents open with a Print button instead of auto-printing, "Option available" instead of "Overdue" for optional arrears steps, health score never green while something is overdue).
+
+Still open (P2/P3): Part 10 approved-form notices, rules-making workflow, essential-safety-measures register, repair photos, a confirm dialog to replace browser `confirm()`, and moving storage to Durable Objects.
 
 ## Known limits / next steps
 
 - **Concurrency:** KV has no compare-and-set. Writes require the client's version and re-check it just before saving, which narrows but cannot close the race between two simultaneous editors in different Cloudflare locations. The fix is one Durable Object per OC (serialised writes) — needs a Worker with a DO binding attached to the Pages project.
-- Invite links are shown to the administrator to send; they are not emailed by the portal yet.
-- Notices are generated for print/PDF and recorded as sent; the portal does not email them yet
+- Emailed notices are HTML emails (no PDF attachment yet); owners without email consent still need a printed copy posted.
   (the existing `worker/` `send_email` binding could be extended).
 - Business-day deadlines skip weekends but not Victorian public holidays.
 - Approved forms (fee notice, final notice, notice to rectify) follow the sections' required

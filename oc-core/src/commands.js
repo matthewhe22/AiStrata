@@ -24,7 +24,7 @@ const OWNER_COMMANDS = new Set(['castVote', 'reportMaintenance', 'raiseDispute']
 export const LIMITS = {
   lots: 120, members: 200, budgets: 50, levies: 6000, transactions: 8000, meetings: 300, motions: 1000, proxies: 500,
   insurance: 300, valuations: 100, maintenance: 1500, contracts: 300, ordersNotices: 300, disputes: 500,
-  certificates: 1000, documents: 3000, tasks: 500,
+  certificates: 1000, documents: 3000, tasks: 500, emailLog: 600,
 };
 
 export const MOTION_CATEGORIES = ['budget', 'expenditure', 'levy', 'interest', 'officers', 'rules', 'insurance', 'legal', 'general'];
@@ -60,6 +60,8 @@ function owner(o = {}) {
     email: str(o.email, 200).toLowerCase(),
     phone: str(o.phone, 40),
     postalAddress: str(o.postalAddress, 300),
+    // Agreed in writing to receive notices by email (Electronic Transactions (Victoria) Act 2000).
+    emailNotices: Boolean(o.emailNotices && o.email),
   };
 }
 
@@ -132,7 +134,7 @@ const handlers = {
     if ('fyEnd' in p) { assert(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(p.fyEnd), 'FY end must be MM-DD'); s.fyEnd = p.fyEnd; }
     if ('feeFrequency' in p) { assert(['annual', 'half-yearly', 'quarterly', 'monthly'].includes(p.feeFrequency), 'Unknown frequency'); s.feeFrequency = p.feeFrequency; }
     if ('insuranceReminderDays' in p) s.insuranceReminderDays = Math.max(7, Math.min(120, Number(p.insuranceReminderDays) || 45));
-    for (const k of ['auditOptIn', 'maintenancePlanOptIn']) if (k in p) s[k] = Boolean(p[k]);
+    for (const k of ['auditOptIn', 'maintenancePlanOptIn', 'remindersEnabled']) if (k in p) s[k] = Boolean(p[k]);
     if (p.penaltyInterest) {
       const pi = { enabled: Boolean(p.penaltyInterest.enabled), rate: Number(p.penaltyInterest.rate) || 0, resolutionId: p.penaltyInterest.resolutionId || null };
       assert(pi.rate >= 0 && pi.rate <= STATUTORY.penaltyInterestMaxRate, `Penalty interest cannot exceed the Penalty Interest Rates Act rate (${STATUTORY.penaltyInterestMaxRate}% p.a.) — s 29`);
@@ -192,7 +194,7 @@ const handlers = {
       liability,
       occupiable: p.occupiable !== false, // accessory lots (car park, storage) are not occupiable (s 7)
       owners: (p.owners || []).slice(0, 6).map(owner).filter((o) => o.name || o.email),
-      agent: p.agent && (p.agent.name || p.agent.email) ? { name: str(p.agent.name, 120), email: str(p.agent.email, 200).toLowerCase(), phone: str(p.agent.phone, 40) } : null,
+      agent: p.agent && (p.agent.name || p.agent.email) ? { name: str(p.agent.name, 120), email: str(p.agent.email, 200).toLowerCase(), phone: str(p.agent.phone, 40), emailNotices: p.agent.emailNotices !== false } : null,
       noticeDelivery: ['owner', 'agent'].includes(p.noticeDelivery) ? p.noticeDelivery : 'owner',
       occupancy: ['owner', 'tenant', 'vacant'].includes(p.occupancy) ? p.occupancy : 'owner',
       notes: str(p.notes, 1000),
@@ -874,6 +876,29 @@ const handlers = {
     const t = find(oc.tasks, p.id, 'Task');
     t.done = !t.done;
     return { summary: `${t.done ? 'Completed' : 'Reopened'} task: ${t.title}` };
+  },
+
+  // ------------------------------------------------------------ email & onboarding
+  /** Record emails the server has just sent (called by the send endpoint, never by the browser alone). */
+  recordEmailsSent(oc, p, ctx) {
+    const entries = (Array.isArray(p.entries) ? p.entries : []).slice(0, 60).map((e) => ({
+      at: ctx.now, kind: str(e.kind, 30), lotId: e.lotId || null, to: str(e.to, 200), subject: str(e.subject, 200),
+      status: ['sent', 'failed', 'post'].includes(e.status) ? e.status : 'sent', ref: str(e.ref, 80),
+    }));
+    oc.emailLog = [...oc.emailLog, ...entries].slice(-500);
+    const sent = entries.filter((e) => e.status === 'sent').length;
+    return { summary: `Emailed ${p.what ? str(p.what, 80) : 'notice'} (${sent} sent${entries.some((e) => e.status === 'post') ? `, ${entries.filter((e) => e.status === 'post').length} to post` : ''})`, private: p.private === true };
+  },
+
+  /** System: record that a reminder digest went to the administrators. */
+  recordDigest(oc, p, ctx) {
+    oc.digest = { lastSentAt: ctx.today, keys: (p.keys || []).slice(0, 100).map((k) => str(k, 200)) };
+    return { summary: `Sent a reminder email to administrators (${(p.keys || []).length} item${(p.keys || []).length === 1 ? '' : 's'})`, private: true };
+  },
+
+  dismissOnboarding(oc, p) {
+    oc.settings.onboardingDismissed = p.dismissed !== false;
+    return { summary: oc.settings.onboardingDismissed ? 'Hid the getting-started checklist' : 'Showed the getting-started checklist' };
   },
 
   // ------------------------------------------------------------ members (portal access)

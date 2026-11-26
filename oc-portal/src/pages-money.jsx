@@ -3,7 +3,7 @@ import React, { useMemo, useState } from 'react';
 import {
   levyStatus, outstandingCents, lotBalance, planLevyRun, budgetFor, budgetTotals, currentFy, financialYear,
   financialStatement, gstSummary, fundBalances, lotLabel, ownerNames, fmtMoney, addDays, addMonths, docs, sum, tierOf,
-  currentAnnualFeesCents, STATUTORY,
+  currentAnnualFeesCents, STATUTORY, noticeRecipients,
 } from '../../oc-core/src/index.js';
 import { useOc } from './ctx.js';
 import { usableResolutions, resolutionOptions } from './resolutions.js';
@@ -115,7 +115,11 @@ function PaymentModal({ levy, onClose }) {
 }
 
 function NoticeModal({ levy, kind, onClose }) {
-  const { oc, run, today } = useOc();
+  const { oc, run, send, today, emailEnabled } = useOc();
+  const [method, setMethod] = useState('post');
+  const [sending, setSending] = useState(false);
+  const [sendErr, setSendErr] = useState('');
+  const rec = noticeRecipients(oc, levy.lotId);
   const lotLevies = oc.levies.filter((l) => l.lotId === levy.lotId && !l.voided && outstandingCents(l) > 0 && l.issueDate <= today);
   const eligible = kind === 'final' ? lotLevies.filter((l) => levyStatus(oc, l, today).finalNoticeAvailable) : lotLevies;
   const [ids, setIds] = useState(eligible.map((l) => l.id));
@@ -125,7 +129,7 @@ function NoticeModal({ levy, kind, onClose }) {
   return (
     <FormModal title={`${kind === 'final' ? 'Final notice' : 'Fee notice'} — ${lotLabel(oc, levy.lotId)}`} onClose={onClose}
       submitLabel={`Record ${kind} notice as given`} danger={kind === 'final'}
-      onSubmit={() => run('recordNotice', { type: kind, levyIds: ids, date, method: 'email' })}>
+      onSubmit={() => run('recordNotice', { type: kind, levyIds: ids, date, method })}>
       <div className="field-wide">
         {kind === 'final'
           ? <p>A final notice tells the owner the OC intends to apply to VCAT if the amount is not paid within 28 days <Ref>s 32</Ref>. Speak to the owner first — a payment plan is usually faster and cheaper.</p>
@@ -135,9 +139,20 @@ function NoticeModal({ levy, kind, onClose }) {
             <span>{l.description} — {fmtMoney(outstandingCents(l))}</span></label>
         ))}
       </div>
-      <Field label="Notice date"><Input type="date" value={date} onChange={setDate} /></Field>
-      <div className="field"><span className="field-l">Document</span><Button onClick={() => openDocument(doc())} disabled={!ids.length}>Preview / print</Button></div>
-      <p className="muted small field-wide">Send the printed notice (email or post to the address for service), then record it here so the 28-day clocks start from the right date. Check consumer.vic.gov.au for the current approved form.</p>
+      <div className="field-wide box-soft">
+        <strong>Send it by email</strong>
+        {rec.emails.length
+          ? <p className="small">{rec.via === 'agent' ? 'To the owner’s managing agent' : 'The owner has agreed to email notices'}: {rec.emails.join(', ')}.</p>
+          : <p className="small">This owner has not agreed to receive notices by email — post a printed copy to their address for service (Lots & register → owner → “agrees to email notices”).</p>}
+        {rec.emails.length > 0 && (emailEnabled
+          ? <Button kind={kind === 'final' ? 'danger' : 'primary'} disabled={!ids.length || sending} onClick={async () => { setSending(true); setSendErr(''); try { await send(kind, { lotId: levy.lotId, levyIds: ids }); onClose(); } catch (e) { setSendErr(e.message); setSending(false); } }}>{sending ? 'Sending…' : `Email ${kind === 'final' ? 'final' : 'fee'} notice now`}</Button>
+          : <p className="muted small">Email sending isn't switched on for this portal yet — print it and send it yourself.</p>)}
+        {sendErr && <p className="form-err" role="alert">{sendErr}</p>}
+      </div>
+      <div className="field"><span className="field-l">Or print it</span><Button onClick={() => openDocument(doc(), `${kind}-notice-lot-${levy.lotId}`)} disabled={!ids.length}>Preview / print</Button></div>
+      <Field label="Date given"><Input type="date" value={date} onChange={setDate} /></Field>
+      <Field label="How it was given"><Select value={method} onChange={setMethod} options={[['post', 'Post'], ['hand delivery', 'Hand delivery'], ['email', 'Email (sent yourself)']]} /></Field>
+      <p className="muted small field-wide">If you send it yourself, record it here so the 28-day clocks start from the right date. Check consumer.vic.gov.au for the current approved form.</p>
     </FormModal>
   );
 }

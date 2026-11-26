@@ -42,6 +42,8 @@ export function emptyOc({ id = newId('oc'), now = new Date().toISOString() } = {
       insuranceReminderDays: 45,
       auditOptIn: false,
       maintenancePlanOptIn: false,
+      onboardingDismissed: false,
+      remindersEnabled: true,
       openingBalance: { date: '', adminCents: 0, maintenanceCents: 0 },
     },
     lots: [],
@@ -62,6 +64,8 @@ export function emptyOc({ id = newId('oc'), now = new Date().toISOString() } = {
     certificates: [],
     documents: [],
     tasks: [],
+    emailLog: [], // admin-only record of emails the portal sent: { at, kind, lotId, to, subject, status }
+    digest: { lastSentAt: '', keys: [] }, // reminder e-mails: what was last reported
     completions: {}, // obligation key -> { at, by, note, evidenceDocId }
     audit: [],
   };
@@ -159,3 +163,19 @@ export function officeHolderLotIds(oc) {
 }
 
 export { STATUTORY };
+
+/**
+ * Who receives a notice for a lot by email. Notices may be given electronically
+ * (Electronic Transactions (Victoria) Act 2000, noted under s 72 and s 85), but
+ * only to people who have agreed to receive them that way — everyone else is
+ * sent a printed copy to their address for service.
+ */
+export function noticeRecipients(oc, lotId) {
+  const lot = oc.lots.find((l) => l.id === lotId);
+  if (!lot) return { emails: [], needsPost: true, via: 'post' };
+  if (lot.noticeDelivery === 'agent' && lot.agent?.email && lot.agent.emailNotices !== false) {
+    return { emails: [lot.agent.email], needsPost: false, via: 'agent' };
+  }
+  const emails = (lot.owners || []).filter((o) => o.email && o.emailNotices).map((o) => o.email);
+  return { emails: [...new Set(emails)], needsPost: emails.length === 0, via: emails.length ? 'email' : 'post' };
+}

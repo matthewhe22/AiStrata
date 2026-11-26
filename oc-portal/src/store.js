@@ -5,7 +5,7 @@
 
 import { applyCommand, buildDemoOc, answerOffline, todayIso } from '../../oc-core/src/index.js';
 
-const DEMO_KEY = 'aistrata.demo.oc.v2';
+const DEMO_KEY = 'aistrata.demo.oc.v3';
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {
@@ -41,6 +41,14 @@ export const live = {
     }
   },
   ask: (oc, question, history) => api('/api/oc/assistant', { method: 'POST', body: { ocId: oc.id, question, history } }),
+  async send(oc, kind, payload) {
+    try {
+      return await api('/api/oc/send', { method: 'POST', body: { ocId: oc.id, version: oc.version, kind, ...payload } });
+    } catch (err) {
+      if (err.status === 409 && err.data?.oc) err.latest = err.data.oc;
+      throw err;
+    }
+  },
   async upload(oc, file) {
     const data = await new Promise((resolve, reject) => {
       const r = new FileReader();
@@ -78,7 +86,7 @@ export const demo = {
   },
   async get() {
     const oc = loadDemo();
-    return { oc, role: 'admin', lotId: oc.lots[1]?.id || null, email: 'you@demo', userId: 'demo-user-2' };
+    return { oc, role: 'admin', lotId: oc.lots[1]?.id || null, email: 'you@demo', userId: 'demo-user-2', emailEnabled: false };
   },
   async create() {
     throw new Error('Sign in to create your own owners corporation — the demo is read/write but stays in this browser only.');
@@ -94,6 +102,9 @@ export const demo = {
   },
   async join() {
     throw new Error('Invitations work in the live portal only.');
+  },
+  async send() {
+    throw new Error('Emailing works in the live portal. In the demo, use Preview / print instead.');
   },
   async upload() {
     throw new Error('File uploads are disabled in the demo. Sign in to store documents.');

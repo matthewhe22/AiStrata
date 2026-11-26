@@ -6,6 +6,16 @@ import {
 import { useOc } from './ctx.js';
 import { Button, Card, PageHeader, Badge, D, Empty, FormModal, Field, Input, Select, Textarea, Tabs, Check, Table, openDocument, Ref } from './ui.jsx';
 
+/** Email via the server; show errors as toasts. */
+function useSender() {
+  const { send, toast, emailEnabled } = useOc();
+  const doSend = async (kind, payload, confirmText) => {
+    if (confirmText && !window.confirm(confirmText)) return;
+    try { await send(kind, payload); } catch (e) { toast(e.message, 'err'); }
+  };
+  return { doSend, emailEnabled };
+}
+
 const PURPOSES = [
   ['general', 'General'], ['budget', 'Budget and fees'], ['expenditure', 'Spending / works'], ['levy', 'Special levy'],
   ['interest', 'Interest on overdue fees'], ['officers', 'Office holders / committee'], ['rules', 'Rules'], ['insurance', 'Insurance'], ['legal', 'Legal proceedings / VCAT'],
@@ -138,6 +148,7 @@ function VoteRow({ mo, meeting }) {
 
 function MotionCard({ mo, meeting }) {
   const { oc, role, run, today } = useOc();
+  const { doSend, emailEnabled } = useSender();
   const [modal, setModal] = useState(null);
   const preview = mo.status === 'open' && mo.via === 'ballot' ? tally(oc, mo, { today }) : null;
   const allVoted = new Set(mo.votes.map((v) => v.lotId)).size === oc.lots.length;
@@ -154,10 +165,12 @@ function MotionCard({ mo, meeting }) {
       {(mo.warnings || []).map((w) => <p key={w} className="form-err small">{w}</p>)}
       {role === 'admin' && (
         <div className="row wrap">
-          {mo.status === 'open' && mo.via === 'ballot' && <Button size="sm" onClick={() => openDocument(docs.ballotDoc(oc, mo.id))}>Ballot paper</Button>}
+          {mo.status === 'open' && mo.via === 'ballot' && <Button size="sm" onClick={() => openDocument(docs.ballotDoc(oc, mo.id), 'ballot')}>Ballot paper</Button>}
+          {mo.status === 'open' && mo.via === 'ballot' && emailEnabled && <Button size="sm" onClick={() => doSend('ballot', { motionId: mo.id }, 'Email the ballot notice to every owner who agreed to email notices? Owners who did not will need a printed copy.')}>Email ballot</Button>}
           {mo.status === 'open' && mo.via === 'ballot' && (allVoted || today > mo.ballot.closingDate) && <Button size="sm" kind="primary" onClick={() => run('closeBallot', { motionId: mo.id })}>Close & count</Button>}
           {mo.status === 'open' && <Button size="sm" onClick={() => run('withdrawMotion', { motionId: mo.id })}>Withdraw</Button>}
-          {mo.status === 'interim_special' && <Button size="sm" onClick={() => openDocument(docs.interimSpecialNotice(oc, mo.id))}>Interim special notice (s 97)</Button>}
+          {mo.status === 'interim_special' && <Button size="sm" onClick={() => openDocument(docs.interimSpecialNotice(oc, mo.id), 'interim-special-notice')}>Interim special notice (s 97)</Button>}
+          {mo.status === 'interim_special' && emailEnabled && <Button size="sm" onClick={() => doSend('isr', { motionId: mo.id }, 'Email the s 97 notice to every owner who agreed to email notices?')}>Email s 97 notice</Button>}
           {mo.status === 'interim_special' && today < mo.effectiveFrom && <Button size="sm" onClick={() => setModal('petition')}>Record petition</Button>}
           {mo.status === 'interim' && !mo.challenged && today < mo.effectiveFrom && <Button size="sm" onClick={() => setModal('challenge')}>SGM called (s 78)</Button>}
         </div>
@@ -187,6 +200,7 @@ function PetitionModal({ mo, onClose }) {
 
 function MeetingCard({ m }) {
   const { oc, role, today } = useOc();
+  const { doSend, emailEnabled } = useSender();
   const [modal, setModal] = useState(null);
   const motions = oc.motions.filter((x) => x.meetingId === m.id && x.status !== 'withdrawn');
   const admin = role === 'admin';
@@ -204,10 +218,12 @@ function MeetingCard({ m }) {
         <div className="row wrap">
           {(m.status === 'draft' || m.status === 'notice_sent') && <Button size="sm" onClick={() => setModal('motion')}>+ Motion</Button>}
           <Button size="sm" onClick={() => openDocument(docs.meetingNotice(oc, m.id))}>Notice pack</Button>
-          {m.status === 'draft' && <Button size="sm" kind="primary" onClick={() => setModal('notice')}>Record notice sent</Button>}
+          {m.status === 'draft' && emailEnabled && <Button size="sm" kind="primary" onClick={() => doSend('meeting', { meetingId: m.id }, `Email the ${m.type} notice pack to every owner who agreed to email notices, and record today as the notice date? Check the notice pack first. Owners who have not agreed must be sent a printed copy.`)}>Email notice pack</Button>}
+          {m.status === 'draft' && <Button size="sm" kind={emailEnabled ? 'secondary' : 'primary'} onClick={() => setModal('notice')}>Record notice sent</Button>}
           {(m.status === 'notice_sent' || (!formal && m.status === 'draft')) && <Button size="sm" kind={m.date <= today ? 'primary' : 'secondary'} onClick={() => setModal('held')} disabled={m.date > today}>{m.date > today ? `Record held (after ${m.date})` : 'Record meeting held'}</Button>}
           {(m.status === 'held' || m.status === 'minuted') && <Button size="sm" kind={m.status === 'held' ? 'primary' : 'secondary'} onClick={() => setModal('minutes')}>{m.status === 'held' ? 'Write minutes' : 'Edit minutes'}</Button>}
-          {(m.status === 'held' || m.status === 'minuted') && <Button size="sm" onClick={() => openDocument(docs.minutesDoc(oc, m.id))}>Print minutes</Button>}
+          {(m.status === 'held' || m.status === 'minuted') && <Button size="sm" onClick={() => openDocument(docs.minutesDoc(oc, m.id), 'minutes')}>Print minutes</Button>}
+          {m.status === 'minuted' && emailEnabled && <Button size="sm" onClick={() => doSend('minutes', { meetingId: m.id }, 'Email the minutes to every owner who agreed to email notices?')}>Email minutes</Button>}
           {m.status === 'draft' && <Button size="sm" onClick={() => setModal('edit')}>Edit</Button>}
         </div>
       )}
