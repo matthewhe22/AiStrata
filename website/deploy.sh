@@ -23,6 +23,12 @@ if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
 fi
 export CLOUDFLARE_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-2cbce9c1dba758a4a824d9a777ddc8b2}"
 
+# Build the self-managed OC portal bundle (website/oc/app.js) and install the
+# Functions' dependencies (@anthropic-ai/sdk) so wrangler can bundle them.
+(cd .. && npm ci --no-audit --no-fund && node esbuild.config.mjs)
+npm ci --no-audit --no-fund
+test -s oc/app.js || { echo "oc/app.js missing — build failed" >&2; exit 1; }
+
 echo "Deploying from $(pwd) -> project strataflow"
 npx wrangler pages deploy . \
   --project-name=strataflow \
@@ -33,3 +39,5 @@ echo
 echo "Verify the API is wired (should be JSON, not the 404 page):"
 curl -s -o /dev/null -w '  /api/auth-me -> HTTP %{http_code}  %{content_type}\n' \
   https://strataflow.work/api/auth-me
+curl -s -o /dev/null -w '  /api/oc/list -> HTTP %{http_code}  %{content_type}  (expect 401 JSON)\n' \
+  https://strataflow.work/api/oc/list

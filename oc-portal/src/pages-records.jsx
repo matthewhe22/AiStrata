@@ -1,0 +1,521 @@
+// Register, insurance, repairs, certificates, disputes, documents, settings.
+import React, { useState } from 'react';
+import {
+  totals, lotLabel, ownerNames, docs, currentInsurance, CERT_FEES, feeCapCents, addBusinessDays, addYears, STATUTORY,
+  fmtMoney, tierOf, TIER_DEFS, requirements, financialYear,
+} from '../../oc-core/src/index.js';
+import { useOc } from './ctx.js';
+import {
+  Button, Card, PageHeader, Badge, Money, D, Table, Empty, FormModal, Field, Input, Select, Textarea, Check, Tabs, openDocument, downloadCsv, Ref,
+} from './ui.jsx';
+
+const isAdmin = (r) => r === 'admin';
+
+// ============================================================ Register
+export function RegisterPage() {
+  const { oc, role } = useOc();
+  const [edit, setEdit] = useState(null);
+  const [tab, setTab] = useState('lots');
+  const t = totals(oc);
+  return (
+    <>
+      <PageHeader title="Lots & register" sub={<>The owners corporation register <Ref>s 147, s 148</Ref></>}
+        actions={<>
+          <Button onClick={() => openDocument(docs.registerDoc(oc))}>Print register</Button>
+          {isAdmin(role) && <Button onClick={() => downloadCsv('register.csv', [['Lot', 'Unit', 'Owner', 'Email', 'Address for service', 'Entitlement', 'Liability'], ...oc.lots.map((l) => [l.number, l.unit, ownerNames(l), (l.owners || []).map((o) => o.email).join('; '), (l.owners || []).map((o) => o.postalAddress).join('; '), l.entitlement, l.liability])])}>Export CSV</Button>}
+          {isAdmin(role) && <Button kind="primary" onClick={() => setEdit({})}>Add lot</Button>}
+        </>} />
+      <Tabs value={tab} onChange={setTab} tabs={[['lots', 'Lots & owners'], ['contracts', `Contracts (${oc.contracts.length})`], ['orders', `Notices & orders (${oc.ordersNotices.length})`]]} />
+      {tab === 'lots' && (
+        <Card pad={false}>
+          <Table rows={oc.lots} onRow={isAdmin(role) ? (l) => setEdit(l) : undefined} empty={<Empty title="No lots">Add each lot from the plan of subdivision.</Empty>} cols={[
+            { h: 'Lot', r: (l) => <><strong>{l.number}</strong><div className="muted small">{l.unit}</div></> },
+            { h: 'Owner(s)', r: (l) => <>{ownerNames(l)}<div className="muted small">{(l.owners || []).map((o) => o.email).filter(Boolean).join(', ')}</div></> },
+            { h: 'Address for service', r: (l) => <span className="small">{(l.owners || []).map((o) => o.postalAddress).filter(Boolean).join('; ')}</span> },
+            { h: 'Notices to', r: (l) => (l.noticeDelivery === 'agent' && l.agent ? `Agent: ${l.agent.name}` : 'Owner') },
+            { h: 'Entitlement', n: true, r: (l) => l.entitlement },
+            { h: 'Liability', n: true, r: (l) => l.liability },
+          ]} />
+          <div className="card-b muted small">Totals: entitlement {t.entitlement}, liability {t.liability}. Owners must tell the OC of a new address for service <Ref>s 134</Ref>; record a sale by updating the owner and its settlement date.</div>
+        </Card>
+      )}
+      {tab === 'contracts' && <ContractsTab />}
+      {tab === 'orders' && <OrdersTab />}
+      {edit && <LotModal lot={edit.id ? edit : null} onClose={() => setEdit(null)} />}
+    </>
+  );
+}
+
+function LotModal({ lot, onClose }) {
+  const { oc, run } = useOc();
+  const o = lot?.owners?.[0] || {};
+  const o2 = lot?.owners?.[1] || {};
+  const [f, setF] = useState({
+    number: lot?.number || String(oc.lots.length + 1), unit: lot?.unit || '', entitlement: lot?.entitlement ?? '', liability: lot?.liability ?? '',
+    name: o.name || '', email: o.email || '', phone: o.phone || '', postalAddress: o.postalAddress || '',
+    name2: o2.name || '', email2: o2.email || '',
+    agentName: lot?.agent?.name || '', agentEmail: lot?.agent?.email || '', noticeDelivery: lot?.noticeDelivery || 'owner', occupancy: lot?.occupancy || 'owner',
+    sale: false, settlementDate: '',
+  });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  const submit = () => run('upsertLot', {
+    id: lot?.id, number: f.number, unit: f.unit, entitlement: Number(f.entitlement), liability: Number(f.liability),
+    owners: [{ name: f.name, email: f.email, phone: f.phone, postalAddress: f.postalAddress }, ...(f.name2 || f.email2 ? [{ name: f.name2, email: f.email2, postalAddress: f.postalAddress }] : [])],
+    agent: f.agentName ? { name: f.agentName, email: f.agentEmail } : null, noticeDelivery: f.noticeDelivery, occupancy: f.occupancy,
+    ownershipChange: f.sale ? { settlementDate: f.settlementDate } : undefined,
+  });
+  return (
+    <FormModal title={lot ? `Lot ${lot.number}` : 'Add lot'} wide onClose={onClose} onSubmit={submit}>
+      <Field label="Lot number"><Input value={f.number} onChange={s('number')} /></Field>
+      <Field label="Unit / street address"><Input value={f.unit} onChange={s('unit')} /></Field>
+      <Field label="Lot entitlement" hint="From the plan"><Input value={f.entitlement} onChange={s('entitlement')} inputMode="decimal" /></Field>
+      <Field label="Lot liability" hint="Decides fee share"><Input value={f.liability} onChange={s('liability')} inputMode="decimal" /></Field>
+      <Field label="Owner name"><Input value={f.name} onChange={s('name')} /></Field>
+      <Field label="Owner email"><Input type="email" value={f.email} onChange={s('email')} /></Field>
+      <Field label="Phone"><Input value={f.phone} onChange={s('phone')} /></Field>
+      <Field label="Address for service of notices"><Input value={f.postalAddress} onChange={s('postalAddress')} /></Field>
+      <Field label="Joint owner (optional)"><Input value={f.name2} onChange={s('name2')} /></Field>
+      <Field label="Joint owner email"><Input type="email" value={f.email2} onChange={s('email2')} /></Field>
+      <Field label="Managing agent (owner's property manager)"><Input value={f.agentName} onChange={s('agentName')} /></Field>
+      <Field label="Agent email"><Input type="email" value={f.agentEmail} onChange={s('agentEmail')} /></Field>
+      <Field label="Send fee notices to"><Select value={f.noticeDelivery} onChange={s('noticeDelivery')} options={[['owner', 'Owner'], ['agent', 'Agent (if the owner authorised it)']]} /></Field>
+      <Field label="Occupied by"><Select value={f.occupancy} onChange={s('occupancy')} options={[['owner', 'Owner'], ['tenant', 'Tenant'], ['vacant', 'Vacant']]} /></Field>
+      {lot && <div className="field-wide"><Check checked={f.sale} onChange={s('sale')} label="This is a change of owner (sale) — keep the previous owner in the lot history" />
+        {f.sale && <Field label="Settlement date (from the Notice of Acquisition)"><Input type="date" value={f.settlementDate} onChange={s('settlementDate')} /></Field>}</div>}
+    </FormModal>
+  );
+}
+
+function ContractsTab() {
+  const { oc, role, run } = useOc();
+  const [add, setAdd] = useState(false);
+  const [f, setF] = useState({ supplier: '', service: '', start: '', end: '', amount: '' });
+  return (
+    <Card title="Contracts, leases and licences" action={isAdmin(role) && <Button size="sm" onClick={() => setAdd(true)}>Add</Button>} pad={false}>
+      <Table rows={oc.contracts} empty={<Empty title="None recorded">e.g. gardening, cleaning, a licence for a phone tower.</Empty>} cols={[
+        { h: 'Supplier', r: (c) => c.supplier }, { h: 'Service', r: (c) => c.service },
+        { h: 'Term', r: (c) => <><D d={c.start} /> – <D d={c.end} /></> }, { h: 'Amount', n: true, r: (c) => <Money cents={c.amountCents} /> },
+      ]} />
+      {add && <FormModal title="Add contract" onClose={() => setAdd(false)} onSubmit={() => run('addContract', f)}>
+        {['supplier', 'service'].map((k) => <Field key={k} label={k[0].toUpperCase() + k.slice(1)}><Input value={f[k]} onChange={(v) => setF((x) => ({ ...x, [k]: v }))} /></Field>)}
+        <Field label="Start"><Input type="date" value={f.start} onChange={(v) => setF((x) => ({ ...x, start: v }))} /></Field>
+        <Field label="End"><Input type="date" value={f.end} onChange={(v) => setF((x) => ({ ...x, end: v }))} /></Field>
+        <Field label="Annual amount ($)"><Input value={f.amount} onChange={(v) => setF((x) => ({ ...x, amount: v }))} /></Field>
+      </FormModal>}
+    </Card>
+  );
+}
+
+function OrdersTab() {
+  const { oc, role, run, today } = useOc();
+  const [add, setAdd] = useState(false);
+  const [f, setF] = useState({ date: today, issuer: '', description: '', status: 'open' });
+  return (
+    <Card title="Notices and orders served on the OC" action={isAdmin(role) && <Button size="sm" onClick={() => setAdd(true)}>Add</Button>} pad={false}>
+      <Table rows={oc.ordersNotices} empty={<Empty title="None">Council building orders, VCAT orders, fire-safety notices and the like must be recorded (s 148(h)) and disclosed on certificates.</Empty>} cols={[
+        { h: 'Date', r: (n) => <D d={n.date} /> }, { h: 'Issuer', r: (n) => n.issuer }, { h: 'Details', r: (n) => n.description }, { h: 'Status', r: (n) => n.status },
+      ]} />
+      {add && <FormModal title="Record notice or order" onClose={() => setAdd(false)} onSubmit={() => run('addOrderNotice', f)}>
+        <Field label="Date served"><Input type="date" value={f.date} onChange={(v) => setF((x) => ({ ...x, date: v }))} /></Field>
+        <Field label="Issued by"><Input value={f.issuer} onChange={(v) => setF((x) => ({ ...x, issuer: v }))} /></Field>
+        <Field label="Details" wide><Textarea value={f.description} onChange={(v) => setF((x) => ({ ...x, description: v }))} /></Field>
+      </FormModal>}
+    </Card>
+  );
+}
+
+// ============================================================ Insurance
+export function InsurancePage() {
+  const { oc, role, today, run } = useOc();
+  const [edit, setEdit] = useState(null);
+  const [val, setVal] = useState(null);
+  const t5 = tierOf(oc) === 5;
+  const b = currentInsurance(oc, 'building', today);
+  const pl = currentInsurance(oc, 'public_liability', today);
+  const lastVal = [...oc.valuations].sort((a, c) => (a.date < c.date ? 1 : -1))[0];
+  return (
+    <>
+      <PageHeader title="Insurance" sub={<>Reinstatement & replacement <Ref>s 59</Ref> · public liability ≥ $20m <Ref>s 60</Ref> · valuation every 5 years <Ref>s 65</Ref></>}
+        actions={isAdmin(role) && <><Button onClick={() => setVal({ date: today, valuer: '', amount: '' })}>Add valuation</Button><Button kind="primary" onClick={() => setEdit({ kind: 'building' })}>Add policy</Button></>} />
+      {t5 && <div className="callout">Two-lot OCs are exempt from compulsory OC insurance <Ref>s 7A</Ref>, but shared structures should still be insured — confirm each owner's policy covers them.</div>}
+      <div className="stats">
+        <div className="stat"><div className="stat-l">Building cover</div><div className="stat-v">{b ? fmtMoney(b.sumInsuredCents) : '—'}</div><div className="stat-s">{b ? <>to <D d={b.to} /> · {b.insurer}</> : 'No current policy'}</div></div>
+        <div className={`stat ${pl && pl.sumInsuredCents < STATUTORY.publicLiabilityMinCents ? 'stat-red' : ''}`}><div className="stat-l">Public liability</div><div className="stat-v">{pl ? fmtMoney(pl.sumInsuredCents) : '—'}</div><div className="stat-s">{pl ? <>to <D d={pl.to} /></> : 'No current policy'}</div></div>
+        <div className="stat"><div className="stat-l">Last valuation</div><div className="stat-v">{lastVal ? <D d={lastVal.date} /> : '—'}</div><div className="stat-s">{lastVal ? <>next due <D d={addYears(lastVal.date, 5)} /></> : 'Required every 5 years'}</div></div>
+      </div>
+      <Card title="Policies" pad={false}>
+        <Table rows={[...oc.insurance].sort((a, c) => (a.to < c.to ? 1 : -1))} onRow={isAdmin(role) ? (p) => setEdit(p) : undefined} empty={<Empty title="No policies">Record the OC's strata policy. A combined residential strata policy usually covers building and public liability.</Empty>} cols={[
+          { h: 'Type', r: (p) => p.kind.replace('_', ' ') },
+          { h: 'Insurer / policy', r: (p) => <>{p.insurer}<div className="muted small">{p.policyNo}</div></> },
+          { h: 'Period', r: (p) => <><D d={p.from} /> – <D d={p.to} /></> },
+          { h: 'Sum insured', n: true, r: (p) => <Money cents={p.sumInsuredCents} /> },
+          { h: 'Premium', n: true, r: (p) => <Money cents={p.premiumCents} /> },
+          { h: 'Status', r: (p) => <Badge status={p.to < today ? 'withdrawn' : p.from > today ? 'upcoming' : 'passed'}>{p.to < today ? 'Expired' : p.from > today ? 'Future' : 'Current'}</Badge> },
+        ]} />
+      </Card>
+      {oc.valuations.length > 0 && <Card title="Valuations" pad={false}><Table rows={oc.valuations} cols={[{ h: 'Date', r: (v) => <D d={v.date} /> }, { h: 'Valuer', r: (v) => v.valuer }, { h: 'Replacement value', n: true, r: (v) => <Money cents={v.amountCents} /> }]} /></Card>}
+      {edit && <PolicyModal p={edit} onClose={() => setEdit(null)} />}
+      {val && <FormModal title="Building valuation" onClose={() => setVal(null)} onSubmit={() => run('addValuation', val)}>
+        <Field label="Date"><Input type="date" value={val.date} onChange={(v) => setVal((x) => ({ ...x, date: v }))} /></Field>
+        <Field label="Valuer"><Input value={val.valuer} onChange={(v) => setVal((x) => ({ ...x, valuer: v }))} /></Field>
+        <Field label="Replacement value ($)"><Input value={val.amount} onChange={(v) => setVal((x) => ({ ...x, amount: v }))} /></Field>
+        <p className="muted small field-wide">Table the valuer's report at the next general meeting (s 65(3)) — it is added to the AGM agenda automatically.</p>
+      </FormModal>}
+    </>
+  );
+}
+
+function PolicyModal({ p, onClose }) {
+  const { run, today } = useOc();
+  const cents = (c) => (c ? (c / 100).toFixed(2) : '');
+  const [f, setF] = useState({ id: p.id, kind: p.kind || 'building', insurer: p.insurer || '', policyNo: p.policyNo || '', broker: p.broker || '', from: p.from || today, to: p.to || addYears(today, 1), sumInsured: cents(p.sumInsuredCents), premium: cents(p.premiumCents), premiumDue: p.premiumDue || '', premiumPaidDate: p.premiumPaidDate || '', excess: cents(p.excessCents), acknowledgeBelowMinimum: false });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <FormModal title={p.id ? 'Edit policy' : 'Add policy'} wide onClose={onClose} onSubmit={() => run('upsertInsurance', f)}>
+      <Field label="Cover"><Select value={f.kind} onChange={s('kind')} options={[['building', 'Building — reinstatement & replacement'], ['public_liability', 'Public liability'], ['office_bearers', "Office bearers' liability"], ['fidelity', 'Fidelity guarantee'], ['other', 'Other']]} /></Field>
+      <Field label="Insurer"><Input value={f.insurer} onChange={s('insurer')} /></Field>
+      <Field label="Policy number"><Input value={f.policyNo} onChange={s('policyNo')} /></Field>
+      <Field label="Broker (if any)"><Input value={f.broker} onChange={s('broker')} /></Field>
+      <Field label="From"><Input type="date" value={f.from} onChange={s('from')} /></Field>
+      <Field label="To"><Input type="date" value={f.to} onChange={s('to')} /></Field>
+      <Field label="Sum insured ($)"><Input value={f.sumInsured} onChange={s('sumInsured')} inputMode="decimal" /></Field>
+      <Field label="Premium ($)"><Input value={f.premium} onChange={s('premium')} inputMode="decimal" /></Field>
+      <Field label="Premium due"><Input type="date" value={f.premiumDue} onChange={s('premiumDue')} /></Field>
+      <Field label="Premium last paid"><Input type="date" value={f.premiumPaidDate} onChange={s('premiumPaidDate')} /></Field>
+      <Field label="Excess ($)"><Input value={f.excess} onChange={s('excess')} inputMode="decimal" /></Field>
+      {f.kind === 'public_liability' && <div className="field-wide"><Check checked={f.acknowledgeBelowMinimum} onChange={s('acknowledgeBelowMinimum')} label="Record even if below the $20m minimum (it will be flagged)" /></div>}
+    </FormModal>
+  );
+}
+
+// ============================================================ Repairs
+export function RepairsPage() {
+  const { oc, role, run } = useOc();
+  const [add, setAdd] = useState(false);
+  const [upd, setUpd] = useState(null);
+  const open = oc.maintenance.filter((w) => !['done', 'cancelled'].includes(w.status));
+  const closed = oc.maintenance.filter((w) => ['done', 'cancelled'].includes(w.status));
+  return (
+    <>
+      <PageHeader title="Repairs & maintenance" sub={<>The OC must repair and maintain common property <Ref>s 46</Ref>. Any owner can report a problem.</>}
+        actions={<Button kind="primary" onClick={() => setAdd(true)}>Report a problem</Button>} />
+      {open.length === 0 && <Empty title="No open repairs">Report anything on common property: driveway, fences, shared pipes, lighting, gardens.</Empty>}
+      {open.map((w) => (
+        <Card key={w.id} title={<>{w.title} <span className="muted small">· {w.location}</span></>} action={<span className="row"><Badge status={w.priority} /><Badge status={w.status} /></span>}>
+          <p>{w.description}</p>
+          <p className="muted small">Reported <D d={w.reportedAt} />{w.reportedLotId ? ` by ${lotLabel(oc, w.reportedLotId)}` : ''}{w.approval ? ` · approved: ${w.approval}` : ''}</p>
+          {w.quotes.length > 0 && <ul className="facts">{w.quotes.map((q) => <li key={q.id} className="row between"><span>Quote — {q.supplier} <span className="muted small"><D d={q.at} /></span></span><Money cents={q.amountCents} /></li>)}</ul>}
+          {isAdmin(role) && <div className="row wrap">
+            <Button size="sm" onClick={() => setUpd({ w, mode: 'quote' })}>Add quote</Button>
+            {w.status !== 'approved' && w.status !== 'in_progress' && <Button size="sm" kind="primary" onClick={() => setUpd({ w, mode: 'approve' })}>Approve work</Button>}
+            {w.status === 'approved' && <Button size="sm" onClick={() => run('updateMaintenance', { id: w.id, status: 'in_progress' })}>Mark in progress</Button>}
+            {['approved', 'in_progress'].includes(w.status) && <Button size="sm" kind="primary" onClick={() => run('updateMaintenance', { id: w.id, status: 'done', note: 'Completed' })}>Mark done</Button>}
+            <Button size="sm" onClick={() => setUpd({ w, mode: 'note' })}>Add note</Button>
+            <Button size="sm" onClick={() => run('updateMaintenance', { id: w.id, status: 'cancelled' })}>Cancel</Button>
+          </div>}
+          <details><summary className="small">History ({w.log.length})</summary><ul className="facts small">{w.log.map((l, i) => <li key={i}><D d={l.at} /> — {l.note}</li>)}</ul></details>
+        </Card>
+      ))}
+      {closed.length > 0 && <Card title="Completed" pad={false}><Table rows={closed} cols={[{ h: 'Job', r: (w) => w.title }, { h: 'Status', r: (w) => <Badge status={w.status} /> }, { h: 'Completed', r: (w) => <D d={w.completedAt} /> }]} /></Card>}
+      {add && <ReportModal onClose={() => setAdd(false)} />}
+      {upd && <UpdateRepair {...upd} onClose={() => setUpd(null)} />}
+    </>
+  );
+}
+
+function ReportModal({ onClose }) {
+  const { run, lotId } = useOc();
+  const [f, setF] = useState({ title: '', description: '', location: '', priority: 'normal', lotId });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <FormModal title="Report a problem" onClose={onClose} submitLabel="Report" onSubmit={() => run('reportMaintenance', f)}>
+      <Field label="What's wrong?" wide><Input value={f.title} onChange={s('title')} placeholder="Driveway light not working" /></Field>
+      <Field label="Where?"><Input value={f.location} onChange={s('location')} /></Field>
+      <Field label="Priority"><Select value={f.priority} onChange={s('priority')} options={[['urgent', 'Urgent — safety risk or damage now'], ['high', 'High'], ['normal', 'Normal'], ['low', 'Low']]} /></Field>
+      <Field label="Details" wide><Textarea value={f.description} onChange={s('description')} /></Field>
+    </FormModal>
+  );
+}
+
+function UpdateRepair({ w, mode, onClose }) {
+  const { oc, run } = useOc();
+  const passed = oc.motions.filter((m) => m.status === 'passed');
+  const [f, setF] = useState({ supplier: '', amount: '', approval: '', resolutionId: '', quoteId: w.quotes[w.quotes.length - 1]?.id || '', note: '' });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  const submit = () => (mode === 'quote' ? run('updateMaintenance', { id: w.id, quote: { supplier: f.supplier, amount: f.amount } })
+    : mode === 'approve' ? run('updateMaintenance', { id: w.id, status: 'approved', approval: f.approval, resolutionId: f.resolutionId || null, quoteId: f.quoteId })
+      : run('updateMaintenance', { id: w.id, note: f.note }));
+  return (
+    <FormModal title={mode === 'quote' ? 'Add quote' : mode === 'approve' ? 'Approve work' : 'Add note'} onClose={onClose} onSubmit={submit}>
+      {mode === 'quote' && <><Field label="Supplier"><Input value={f.supplier} onChange={s('supplier')} /></Field><Field label="Amount incl. GST ($)"><Input value={f.amount} onChange={s('amount')} /></Field></>}
+      {mode === 'approve' && <>
+        <p className="field-wide muted">Spending OC money needs an OC decision: a resolution, or a committee decision within a delegation. Routine items already in the approved budget can be approved by the office holders the OC authorised.</p>
+        {w.quotes.length > 0 && <Field label="Quote"><Select value={f.quoteId} onChange={s('quoteId')} options={w.quotes.map((q) => [q.id, `${q.supplier} — ${fmtMoney(q.amountCents)}`])} /></Field>}
+        <Field label="Resolution"><Select value={f.resolutionId} onChange={s('resolutionId')} options={[['', '— none —'], ...passed.map((m) => [m.id, m.title])]} /></Field>
+        <Field label="…or approval note" wide><Input value={f.approval} onChange={s('approval')} placeholder="Within FY budget — approved by chair & secretary" /></Field>
+      </>}
+      {mode === 'note' && <Field label="Note" wide><Textarea value={f.note} onChange={s('note')} /></Field>}
+    </FormModal>
+  );
+}
+
+// ============================================================ Certificates (s 151)
+export function CertificatesPage() {
+  const { oc, role, run, today } = useOc();
+  const [add, setAdd] = useState(false);
+  const fu = oc.settings.feeUnit;
+  return (
+    <>
+      <PageHeader title="OC certificates" sub={<>Issue within 10 business days of application and fee <Ref>s 151</Ref>. Fees capped by the Regulations.</>}
+        actions={isAdmin(role) && <Button kind="primary" onClick={() => setAdd(true)}>New request</Button>} />
+      <div className="stats">
+        {Object.entries(CERT_FEES).map(([k, c]) => <div key={k} className="stat"><div className="stat-l">{c.label}</div><div className="stat-v">{fmtMoney(feeCapCents(c.units, fu.value))}</div><div className="stat-s">max fee · {c.units} fee units</div></div>)}
+      </div>
+      <p className="muted small">Fee unit {fmtMoney(Math.round(fu.value * 100))} ({fu.year}). Fee units are re-indexed every 1 July — update in Settings.</p>
+      <Card pad={false}>
+        <Table rows={[...oc.certificates].reverse()} empty={<Empty title="No requests">A conveyancer requests a certificate when a lot is sold.</Empty>} cols={[
+          { h: 'Lot', r: (c) => lotLabel(oc, c.lotId) },
+          { h: 'Applicant', r: (c) => <>{c.applicant}<div className="muted small">{c.applicantEmail}</div></> },
+          { h: 'Requested', r: (c) => <D d={c.requestedAt} /> },
+          { h: 'Fee', n: true, r: (c) => <>{fmtMoney(c.feeCents)}<div className="muted small">{c.feePaidAt ? <>paid <D d={c.feePaidAt} /></> : 'unpaid'}</div></> },
+          { h: 'Due', r: (c) => (c.feePaidAt ? <D d={addBusinessDays(c.feePaidAt, (CERT_FEES[c.turnaround] || CERT_FEES.standard).businessDays)} /> : '—') },
+          { h: 'Status', r: (c) => <Badge status={c.issuedAt ? 'passed' : c.feePaidAt ? 'due_soon' : 'draft'}>{c.issuedAt ? 'Issued' : c.feePaidAt ? 'To issue' : 'Awaiting fee'}</Badge> },
+          { h: '', r: (c) => isAdmin(role) && <div className="row-actions">
+            <Button size="sm" onClick={() => openDocument(docs.certificateDoc(oc, c.id, { today }))}>Certificate</Button>
+            {!c.feePaidAt && <Button size="sm" onClick={() => run('updateCertificate', { id: c.id, feePaidAt: today })}>Fee paid</Button>}
+            {c.feePaidAt && !c.issuedAt && <Button size="sm" kind="primary" onClick={() => run('updateCertificate', { id: c.id, issue: true })}>Mark issued</Button>}
+          </div> },
+        ]} />
+      </Card>
+      {add && <CertModal onClose={() => setAdd(false)} />}
+    </>
+  );
+}
+
+function CertModal({ onClose }) {
+  const { oc, run, today } = useOc();
+  const [f, setF] = useState({ lotId: oc.lots[0]?.id, applicant: '', applicantEmail: '', turnaround: 'standard', fee: '', requestedAt: today, feePaidAt: '' });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  const cap = feeCapCents(CERT_FEES[f.turnaround].units, oc.settings.feeUnit.value);
+  return (
+    <FormModal title="Certificate request" onClose={onClose} onSubmit={() => run('addCertificateRequest', f)}>
+      <Field label="Lot"><Select value={f.lotId} onChange={s('lotId')} options={oc.lots.map((l) => [l.id, lotLabel(oc, l.id)])} /></Field>
+      <Field label="Turnaround"><Select value={f.turnaround} onChange={s('turnaround')} options={Object.entries(CERT_FEES).map(([k, c]) => [k, c.label])} /></Field>
+      <Field label="Applicant (conveyancer / purchaser)"><Input value={f.applicant} onChange={s('applicant')} /></Field>
+      <Field label="Applicant email"><Input type="email" value={f.applicantEmail} onChange={s('applicantEmail')} /></Field>
+      <Field label="Fee ($)" hint={`Maximum ${fmtMoney(cap)}`}><Input value={f.fee} onChange={s('fee')} placeholder={(cap / 100).toFixed(2)} /></Field>
+      <Field label="Request received"><Input type="date" value={f.requestedAt} onChange={s('requestedAt')} /></Field>
+      <Field label="Fee paid on" hint="The 10-day clock starts on payment"><Input type="date" value={f.feePaidAt} onChange={s('feePaidAt')} /></Field>
+    </FormModal>
+  );
+}
+
+// ============================================================ Disputes
+const STAGES = [
+  ['meeting', 'Parties meet (model rule 6 — within 14 working days)'],
+  ['notice_to_rectify', 'Notice to rectify breach (s 155, ≥ 28 days)'],
+  ['final_notice', 'Final notice (s 157)'],
+  ['cav', 'Referred to Consumer Affairs Victoria'],
+  ['vcat', 'Application to VCAT (Pt 11)'],
+  ['resolved', 'Resolved'],
+  ['withdrawn', 'Withdrawn'],
+];
+
+export function DisputesPage() {
+  const { oc, role } = useOc();
+  const [add, setAdd] = useState(false);
+  const [adv, setAdv] = useState(null);
+  return (
+    <>
+      <PageHeader title="Disputes & complaints" sub={<>Grievance procedure <Ref>s 152–157</Ref>; disputes are reported to the next AGM <Ref>s 159</Ref>.</>}
+        actions={<Button kind="primary" onClick={() => setAdd(true)}>Raise a complaint</Button>} />
+      {oc.disputes.length === 0 && <Empty title="No disputes">Most disputes in small OCs settle with a conversation. If not, follow the steps here — Consumer Affairs Victoria offers free help before VCAT.</Empty>}
+      {[...oc.disputes].reverse().map((d) => (
+        <Card key={d.id} title={d.subject} action={<Badge status={d.stage} />}>
+          <p>{d.description}</p>
+          <p className="muted small">{d.raisedByLotId ? `Raised by ${lotLabel(oc, d.raisedByLotId)}` : ''}{d.againstLotId ? ` about ${lotLabel(oc, d.againstLotId)}` : ''} · <D d={d.raisedAt} />{d.nextStepDue ? <> · next step by <D d={d.nextStepDue} /></> : ''}</p>
+          <ol className="timeline">{d.events.map((e, i) => <li key={i}><D d={e.at} /> — <strong>{e.stage.replace(/_/g, ' ')}</strong>{e.note ? `: ${e.note}` : ''}</li>)}</ol>
+          {isAdmin(role) && !['resolved', 'withdrawn'].includes(d.stage) && <Button size="sm" onClick={() => setAdv(d)}>Next step…</Button>}
+        </Card>
+      ))}
+      {add && <DisputeModal onClose={() => setAdd(false)} />}
+      {adv && <AdvanceModal d={adv} onClose={() => setAdv(null)} />}
+    </>
+  );
+}
+
+function DisputeModal({ onClose }) {
+  const { oc, run, lotId } = useOc();
+  const [f, setF] = useState({ subject: '', description: '', kind: 'rules', raisedByLotId: lotId || '', againstLotId: '' });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  const lots = [['', '—'], ...oc.lots.map((l) => [l.id, lotLabel(oc, l.id)])];
+  return (
+    <FormModal title="Raise a complaint" onClose={onClose} submitLabel="Lodge complaint" onSubmit={() => run('raiseDispute', f)}>
+      <Field label="Subject" wide><Input value={f.subject} onChange={s('subject')} /></Field>
+      <Field label="Type"><Select value={f.kind} onChange={s('kind')} options={[['rules', 'Breach of rules'], ['fees', 'Disputed fees'], ['common_property', 'Common property'], ['other', 'Other']]} /></Field>
+      <Field label="Raised by"><Select value={f.raisedByLotId} onChange={s('raisedByLotId')} options={lots} /></Field>
+      <Field label="About"><Select value={f.againstLotId} onChange={s('againstLotId')} options={lots} /></Field>
+      <Field label="What happened?" wide><Textarea value={f.description} onChange={s('description')} rows={5} /></Field>
+    </FormModal>
+  );
+}
+
+function AdvanceModal({ d, onClose }) {
+  const { run } = useOc();
+  const [stage, setStage] = useState('meeting');
+  const [note, setNote] = useState('');
+  return (
+    <FormModal title={`Next step — ${d.subject}`} onClose={onClose} onSubmit={() => run('advanceDispute', { id: d.id, stage, note })}>
+      <Field label="Step" wide><Select value={stage} onChange={setStage} options={STAGES} /></Field>
+      <Field label="Note" wide><Textarea value={note} onChange={setNote} rows={3} /></Field>
+      {['notice_to_rectify', 'final_notice', 'vcat'].includes(stage) && <p className="muted small field-wide">Notices to rectify and final notices must use the approved forms (consumer.vic.gov.au) and are decided by the OC, not by one owner.</p>}
+    </FormModal>
+  );
+}
+
+// ============================================================ Documents
+export function DocumentsPage() {
+  const { oc, role, run, store } = useOc();
+  const [add, setAdd] = useState(false);
+  const cats = [...new Set(oc.documents.map((d) => d.category))];
+  return (
+    <>
+      <PageHeader title="Documents" sub={<>Records are kept 7 years and open to owners free of charge <Ref>s 144–146</Ref></>}
+        actions={isAdmin(role) && <Button kind="primary" onClick={() => setAdd(true)}>Add document</Button>} />
+      {oc.documents.length === 0 && <Empty title="No documents yet">Start with the plan of subdivision, rules, insurance certificate of currency and the last AGM minutes.</Empty>}
+      {cats.map((c) => (
+        <Card key={c} title={c} pad={false}>
+          <Table rows={oc.documents.filter((d) => d.category === c).sort((a, b) => (a.date < b.date ? 1 : -1))} cols={[
+            { h: 'Title', r: (d) => (d.fileId ? <a href={store.fileUrl(oc, d.fileId)}>{d.title}</a> : d.url ? <a href={d.url} target="_blank" rel="noreferrer noopener">{d.title}</a> : d.title) },
+            { h: 'Date', r: (d) => <D d={d.date} /> },
+            { h: 'File', r: (d) => <span className="muted small">{d.fileName || (d.url ? 'link' : 'record only')}</span> },
+            { h: '', r: (d) => isAdmin(role) && <Button size="sm" onClick={async () => { if (window.confirm(`Remove “${d.title}”? Records must normally be kept for 7 years (s 145).`)) await run('removeDocument', { id: d.id, confirm: true }); }}>Remove</Button> },
+          ]} />
+        </Card>
+      ))}
+      {add && <DocModal onClose={() => setAdd(false)} />}
+    </>
+  );
+}
+
+function DocModal({ onClose }) {
+  const { oc, run, store, today } = useOc();
+  const [f, setF] = useState({ title: '', category: 'Meetings', date: today, url: '' });
+  const [file, setFile] = useState(null);
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  const submit = async () => {
+    let meta = {};
+    if (file) {
+      const up = await store.upload(oc, file);
+      meta = { fileId: up.fileId, fileName: file.name, size: up.size, mime: file.type };
+    }
+    await run('addDocument', { ...f, title: f.title || file?.name || '', ...meta });
+  };
+  return (
+    <FormModal title="Add document" onClose={onClose} onSubmit={submit}>
+      <Field label="Title" wide><Input value={f.title} onChange={s('title')} /></Field>
+      <Field label="Category"><Select value={f.category} onChange={s('category')} options={['Plan & rules', 'Meetings', 'Financial', 'Insurance', 'Contracts', 'Correspondence', 'Certificates', 'Other']} /></Field>
+      <Field label="Date"><Input type="date" value={f.date} onChange={s('date')} /></Field>
+      <Field label="File (PDF, image, Word, Excel — max 5 MB)" wide><input className="inp" type="file" onChange={(e) => setFile(e.target.files?.[0] || null)} accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.doc,.xlsx,.xls,.csv,.txt" /></Field>
+      <Field label="…or a link (e.g. shared drive)" wide><Input value={f.url} onChange={s('url')} placeholder="https://" /></Field>
+    </FormModal>
+  );
+}
+
+// ============================================================ Settings
+export function SettingsPage() {
+  const { oc, role, run, email } = useOc();
+  const admin = isAdmin(role);
+  const tier = tierOf(oc);
+  const req = requirements(tier);
+  const [prof, setProf] = useState(null);
+  const [oh, setOh] = useState(null);
+  const [mem, setMem] = useState(null);
+  const [set, setSet] = useState(null);
+  const lotOpts = [['', '—'], ...oc.lots.map((l) => [l.id, `${lotLabel(oc, l.id)} — ${ownerNames(l)}`])];
+  const o = oc.officeHolders;
+  return (
+    <>
+      <PageHeader title="Settings" sub={`Tier ${tier}: ${TIER_DEFS[tier]}`} />
+      <div className="grid2">
+        <Card title="Owners corporation" action={admin && <Button size="sm" onClick={() => setProf({ ...oc.profile, ...oc.profile.address, bankName: oc.profile.bank?.name, bsb: oc.profile.bank?.bsb, account: oc.profile.bank?.account })}>Edit</Button>}>
+          <ul className="facts">
+            <li>{oc.profile.name || '—'} · {oc.profile.ocNumber} · Plan {oc.profile.planNumber}</li>
+            <li>{[oc.profile.address.street, oc.profile.address.suburb, oc.profile.address.state, oc.profile.address.postcode].filter(Boolean).join(' ')}</li>
+            <li>Rules: {oc.profile.rules === 'registered' ? 'registered rules' : 'model rules'} · GST {oc.profile.gstRegistered ? 'registered' : 'not registered'}{oc.profile.abn ? ` · ABN ${oc.profile.abn}` : ''}</li>
+            <li>Bank: {oc.profile.bank?.name || '—'} {oc.profile.bank?.bsb} {oc.profile.bank?.account}</li>
+          </ul>
+        </Card>
+        <Card title="Office holders" action={admin && <Button size="sm" onClick={() => setOh({ ...o, committeeLotIds: o.committeeLotIds || [] })}>Edit</Button>}>
+          <ul className="facts">
+            <li>Chairperson <Ref>s 98</Ref>: {o.chairpersonLotId ? lotLabel(oc, o.chairpersonLotId) : 'not recorded'}</li>
+            <li>Secretary <Ref>s 99</Ref>: {o.secretaryLotId ? lotLabel(oc, o.secretaryLotId) : 'not recorded'}</li>
+            <li>Treasurer: {o.treasurerLotId ? lotLabel(oc, o.treasurerLotId) : '—'}</li>
+            <li>Committee <Ref>s 100</Ref>: {o.committeeLotIds?.length ? o.committeeLotIds.map((id) => lotLabel(oc, id)).join(', ') : `none (${req.committee})`}</li>
+          </ul>
+        </Card>
+        <Card title="Fees & compliance settings" action={admin && <Button size="sm" onClick={() => setSet({ fyEnd: oc.settings.fyEnd, feeFrequency: oc.settings.feeFrequency, rate: oc.settings.penaltyInterest?.rate ?? 10, enabled: Boolean(oc.settings.penaltyInterest?.enabled), resolutionId: oc.settings.penaltyInterest?.resolutionId || '', feeUnitValue: oc.settings.feeUnit.value, feeUnitYear: oc.settings.feeUnit.year, insuranceReminderDays: oc.settings.insuranceReminderDays, auditOptIn: oc.settings.auditOptIn, maintenancePlanOptIn: oc.settings.maintenancePlanOptIn })}>Edit</Button>}>
+          <ul className="facts">
+            <li>Financial year ends {oc.settings.fyEnd.split('-').reverse().join('/')} (FY {financialYear(new Date().toISOString().slice(0, 10), oc.settings.fyEnd).label})</li>
+            <li>Fees paid {oc.settings.feeFrequency}</li>
+            <li>Penalty interest <Ref>s 29</Ref>: {oc.settings.penaltyInterest?.enabled ? `${oc.settings.penaltyInterest.rate}% p.a.` : 'not adopted'}</li>
+            <li>Fee unit {fmtMoney(Math.round(oc.settings.feeUnit.value * 100))} ({oc.settings.feeUnit.year})</li>
+            <li>Optional audit: {oc.settings.auditOptIn ? 'yes' : 'no'} · maintenance plan: {oc.settings.maintenancePlanOptIn ? 'yes' : 'no'}</li>
+          </ul>
+        </Card>
+        <Card title="Portal access" action={admin && <Button size="sm" onClick={() => setMem({ email: '', role: 'owner', lotId: '' })}>Invite</Button>}>
+          <ul className="facts">
+            {oc.members.map((m, i) => (
+              <li key={m.email || i} className="row between">
+                <span>{m.email || 'another owner'} {m.lotId && <span className="muted small">· {lotLabel(oc, m.lotId)}</span>} {!(m.joinedAt || m.joined) && <span className="muted small">· invited</span>}</span>
+                <span className="row"><Badge status={m.role} />{admin && m.email && m.email !== email && <Button size="sm" onClick={async () => { if (window.confirm(`Remove ${m.email}'s access?`)) await run('removeMember', { email: m.email }); }}>Remove</Button>}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="muted small">Administrators (office holders) can change records. Owners can view records, vote for their lot, report repairs and raise complaints.</p>
+        </Card>
+      </div>
+      <Card title="Audit trail" pad={false}>
+        <ul className="activity">{[...oc.audit].reverse().slice(0, 50).map((a, i) => <li key={i}><span className="muted small nowrap">{a.at.slice(0, 16).replace('T', ' ')}</span><span>{a.summary}</span><span className="muted small">{a.by}</span></li>)}</ul>
+      </Card>
+
+      {prof && <FormModal title="Owners corporation details" wide onClose={() => setProf(null)} onSubmit={() => run('updateProfile', { name: prof.name, planNumber: prof.planNumber, ocNumber: prof.ocNumber, abn: prof.abn, contactEmail: prof.contactEmail, rules: prof.rules, rulesRecordedDate: prof.rulesRecordedDate, registeredDate: prof.registeredDate, gstRegistered: prof.gstRegistered, hasCommonPropertyBuildings: prof.hasCommonPropertyBuildings, servicesOnly: prof.servicesOnly, address: { street: prof.street, suburb: prof.suburb, postcode: prof.postcode }, bank: { name: prof.bankName, bsb: prof.bsb, account: prof.account } })}>
+        {[['name', 'Name'], ['planNumber', 'Plan number'], ['ocNumber', 'OC number'], ['abn', 'ABN'], ['street', 'Street'], ['suburb', 'Suburb'], ['postcode', 'Postcode'], ['contactEmail', 'Contact email'], ['bankName', 'Bank account name'], ['bsb', 'BSB'], ['account', 'Account number']].map(([k, l]) => <Field key={k} label={l}><Input value={prof[k]} onChange={(v) => setProf((x) => ({ ...x, [k]: v }))} /></Field>)}
+        <Field label="Rules"><Select value={prof.rules} onChange={(v) => setProf((x) => ({ ...x, rules: v }))} options={[['model', 'Model rules'], ['registered', 'Registered rules']]} /></Field>
+        <Field label="Rules recorded on"><Input type="date" value={prof.rulesRecordedDate} onChange={(v) => setProf((x) => ({ ...x, rulesRecordedDate: v }))} /></Field>
+        <Field label="Plan registered on"><Input type="date" value={prof.registeredDate} onChange={(v) => setProf((x) => ({ ...x, registeredDate: v }))} /></Field>
+        <div className="field-wide">
+          <Check checked={prof.gstRegistered} onChange={(v) => setProf((x) => ({ ...x, gstRegistered: v }))} label="Registered for GST" />
+          <Check checked={prof.hasCommonPropertyBuildings} onChange={(v) => setProf((x) => ({ ...x, hasCommonPropertyBuildings: v }))} label="OC must insure buildings/structures" />
+          <Check checked={prof.servicesOnly} onChange={(v) => setProf((x) => ({ ...x, servicesOnly: v }))} label="Services-only OC" />
+        </div>
+      </FormModal>}
+      {oh && <FormModal title="Office holders" onClose={() => setOh(null)} onSubmit={() => run('setOfficeHolders', oh)}>
+        <Field label="Chairperson"><Select value={oh.chairpersonLotId || ''} onChange={(v) => setOh((x) => ({ ...x, chairpersonLotId: v }))} options={lotOpts} /></Field>
+        <Field label="Secretary"><Select value={oh.secretaryLotId || ''} onChange={(v) => setOh((x) => ({ ...x, secretaryLotId: v }))} options={lotOpts} /></Field>
+        <Field label="Treasurer (optional)"><Select value={oh.treasurerLotId || ''} onChange={(v) => setOh((x) => ({ ...x, treasurerLotId: v }))} options={lotOpts} /></Field>
+        <Field label="Elected on"><Input type="date" value={oh.electedAt} onChange={(v) => setOh((x) => ({ ...x, electedAt: v }))} /></Field>
+        <div className="field-wide"><span className="field-l">Committee members (optional for tier 4/5)</span>{oc.lots.map((l) => <Check key={l.id} checked={oh.committeeLotIds.includes(l.id)} onChange={(c) => setOh((x) => ({ ...x, committeeLotIds: c ? [...x.committeeLotIds, l.id] : x.committeeLotIds.filter((i) => i !== l.id) }))} label={lotLabel(oc, l.id)} />)}</div>
+      </FormModal>}
+      {mem && <FormModal title="Invite to the portal" onClose={() => setMem(null)} submitLabel="Invite" onSubmit={() => run('setMember', mem)}>
+        <Field label="Email" wide hint="They sign in (or create an account) with this email and the OC appears automatically."><Input type="email" value={mem.email} onChange={(v) => setMem((x) => ({ ...x, email: v }))} /></Field>
+        <Field label="Role"><Select value={mem.role} onChange={(v) => setMem((x) => ({ ...x, role: v }))} options={[['owner', 'Owner (view, vote, report)'], ['admin', 'Administrator (office holder)']]} /></Field>
+        <Field label="Lot"><Select value={mem.lotId} onChange={(v) => setMem((x) => ({ ...x, lotId: v }))} options={lotOpts} /></Field>
+      </FormModal>}
+      {set && <FormModal title="Fees & compliance settings" onClose={() => setSet(null)} onSubmit={() => run('updateSettings', { fyEnd: set.fyEnd, feeFrequency: set.feeFrequency, insuranceReminderDays: set.insuranceReminderDays, auditOptIn: set.auditOptIn, maintenancePlanOptIn: set.maintenancePlanOptIn, feeUnit: { value: set.feeUnitValue, year: set.feeUnitYear }, penaltyInterest: { enabled: set.enabled, rate: set.rate, resolutionId: set.resolutionId || null } })}>
+        <Field label="Financial year ends"><Select value={set.fyEnd} onChange={(v) => setSet((x) => ({ ...x, fyEnd: v }))} options={[['06-30', '30 June'], ['12-31', '31 December'], ['03-31', '31 March'], ['09-30', '30 September']]} /></Field>
+        <Field label="Fee instalments"><Select value={set.feeFrequency} onChange={(v) => setSet((x) => ({ ...x, feeFrequency: v }))} options={[['quarterly', 'Quarterly'], ['half-yearly', 'Half-yearly'], ['annual', 'Annually'], ['monthly', 'Monthly']]} /></Field>
+        <div className="field-wide"><Check checked={set.enabled} onChange={(v) => setSet((x) => ({ ...x, enabled: v }))} label="Charge interest on overdue fees (needs an OC resolution, s 29)" /></div>
+        {set.enabled && <><Field label="Rate % p.a." hint="Max 10% (Penalty Interest Rates Act)"><Input value={set.rate} onChange={(v) => setSet((x) => ({ ...x, rate: v }))} /></Field>
+          <Field label="Resolution"><Select value={set.resolutionId} onChange={(v) => setSet((x) => ({ ...x, resolutionId: v }))} options={[['', '— select —'], ...oc.motions.filter((m) => m.status === 'passed').map((m) => [m.id, m.title])]} /></Field></>}
+        <Field label="Fee unit value ($)" hint="consumer.vic.gov.au — changes 1 July"><Input value={set.feeUnitValue} onChange={(v) => setSet((x) => ({ ...x, feeUnitValue: v }))} /></Field>
+        <Field label="Fee unit year"><Input value={set.feeUnitYear} onChange={(v) => setSet((x) => ({ ...x, feeUnitYear: v }))} /></Field>
+        <Field label="Insurance reminder (days before expiry)"><Input value={set.insuranceReminderDays} onChange={(v) => setSet((x) => ({ ...x, insuranceReminderDays: v }))} /></Field>
+        <div className="field-wide">
+          <Check checked={set.auditOptIn} onChange={(v) => setSet((x) => ({ ...x, auditOptIn: v }))} label="We have resolved to have our accounts audited or reviewed (optional, s 35)" />
+          <Check checked={set.maintenancePlanOptIn} onChange={(v) => setSet((x) => ({ ...x, maintenancePlanOptIn: v }))} label="We keep a maintenance plan (optional, s 36)" />
+        </div>
+      </FormModal>}
+    </>
+  );
+}

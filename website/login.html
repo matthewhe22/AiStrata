@@ -179,6 +179,12 @@
     </div>
 
     <script>
+        // Optional ?next=/oc/ — only same-site paths are honoured (no open redirect).
+        function safeNext() {
+            var n = new URLSearchParams(window.location.search).get('next') || '';
+            return /^\/(?!\/)[\w\-./#?=&]*$/.test(n) ? n : '/portal.html';
+        }
+
         function redirectAfterAuth() {
             const pendingPlan = sessionStorage.getItem('sf_pending_plan');
             if (pendingPlan) {
@@ -197,7 +203,7 @@
                     });
                 return;
             }
-            window.location.href = '/portal.html';
+            window.location.href = safeNext();
         }
 
         function showSignup() {

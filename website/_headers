@@ -12,3 +12,6 @@
 
 /*.html
   Cache-Control: public, max-age=0, must-revalidate
+
+/oc/*
+  Cache-Control: public, max-age=0, must-revalidate

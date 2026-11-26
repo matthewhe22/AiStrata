@@ -1,0 +1,397 @@
+// Levies & arrears, budget, cash book, financial statements, GST.
+import React, { useMemo, useState } from 'react';
+import {
+  levyStatus, outstandingCents, lotBalance, planLevyRun, budgetFor, budgetTotals, currentFy, financialYear,
+  financialStatement, gstSummary, fundBalances, lotLabel, ownerNames, fmtMoney, addDays, addMonths, docs, sum, tierOf,
+} from '../../oc-core/src/index.js';
+import { useOc } from './ctx.js';
+import {
+  Button, Card, PageHeader, Badge, Money, D, Table, Empty, FormModal, Field, Input, Select, Tabs, Stat,
+  openDocument, downloadCsv, Ref,
+} from './ui.jsx';
+
+const isAdmin = (role) => role === 'admin';
+
+// ============================================================ Levies
+export function LeviesPage() {
+  const { oc, today, role, run } = useOc();
+  const [filter, setFilter] = useState('attention');
+  const [modal, setModal] = useState(null);
+  const fy = currentFy(oc, today);
+  const budget = budgetFor(oc, fy.label);
+  const live = oc.levies.filter((l) => !l.voided);
+  const rows = live.map((l) => ({ ...l, st: levyStatus(oc, l, today) }))
+    .filter((l) => (filter === 'all' ? true : filter === 'attention' ? ['due', 'overdue', 'final_notice', 'vcat_eligible'].includes(l.st.stage) : filter === 'fy' ? l.fy === fy.label : l.st.stage === filter))
+    .sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : String(a.lotId).localeCompare(b.lotId)));
+  const raised = live.some((l) => l.fy === fy.label && !l.special);
+
+  return (
+    <>
+      <PageHeader title="Levies & arrears" sub={<>Fees are shared by lot liability <Ref>s 28</Ref>. Fee notice → 28 days <Ref>s 31</Ref> → final notice <Ref>s 32</Ref> → VCAT <Ref>s 163</Ref>.</>}
+        actions={isAdmin(role) && <>
+          {budget?.status === 'approved' && !raised && <Button kind="primary" onClick={() => setModal({ type: 'raise' })}>Raise FY {fy.label} fees</Button>}
+          <Button onClick={() => setModal({ type: 'special' })}>Special levy</Button>
+        </>} />
+
+      {!budget && <div className="callout">No budget for FY {fy.label} yet. <a href="#/money">Prepare the budget</a>, approve it by resolution, then raise fees here.</div>}
+      {budget && budget.status !== 'approved' && <div className="callout">The FY {fy.label} budget is a draft. Fees can only be raised once the OC approves it <Ref>s 23</Ref>. <a href="#/money">Open budget</a></div>}
+
+      <div className="lotcards">
+        {oc.lots.map((lot) => {
+          const b = lotBalance(oc, lot.id, today);
+          return (
+            <div key={lot.id} className="lotcard">
+              <div className="row between"><strong>{lotLabel(oc, lot.id)}</strong>{b.overdueCents > 0 ? <Badge status="overdue">Overdue</Badge> : <Badge status="paid">Up to date</Badge>}</div>
+              <div className="muted small">{ownerNames(lot)}</div>
+              <div className="lotcard-n"><span>Balance</span><Money cents={b.balanceCents} /></div>
+              {b.overdueCents > 0 && <div className="lotcard-n red"><span>Overdue</span><Money cents={b.overdueCents} /></div>}
+              {b.interestCents > 0 && <div className="lotcard-n"><span>Interest accrued</span><Money cents={b.interestCents} /></div>}
+              <div className="lotcard-n muted"><span>Paid to date</span><Money cents={b.paidCents} /></div>
+            </div>
+          );
+        })}
+      </div>
+
+      <Card title="Fee instalments" action={
+        <select className="inp inp-sm" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter">
+          <option value="attention">Due or overdue</option><option value="overdue">Overdue</option><option value="final_notice">Final notice served</option>
+          <option value="vcat_eligible">VCAT available</option><option value="fy">This financial year</option><option value="paid">Paid</option><option value="all">All</option>
+        </select>} pad={false}>
+        <Table rows={rows} empty={<Empty title="Nothing to show">No fee instalments match this filter.</Empty>} cols={[
+          { h: 'Lot', r: (l) => lotLabel(oc, l.lotId) },
+          { h: 'Description', r: (l) => <>{l.description}<div className="muted small">Notice <D d={(l.notices || []).find((n) => n.type === 'fee')?.date || l.issueDate} /></div></> },
+          { h: 'Due', r: (l) => <D d={l.dueDate} /> },
+          { h: 'Amount', n: true, r: (l) => <Money cents={l.amountCents} /> },
+          { h: 'Owing', n: true, r: (l) => <Money cents={l.st.owingCents} /> },
+          { h: 'Status', r: (l) => <Badge status={l.st.stage}>{l.st.label}</Badge> },
+          { h: '', r: (l) => isAdmin(role) && (
+            <div className="row-actions">
+              {l.st.owingCents > 0 && <Button size="sm" onClick={() => setModal({ type: 'pay', levy: l })}>Payment</Button>}
+              {l.st.owingCents > 0 && l.issueDate <= today && <Button size="sm" onClick={() => setModal({ type: 'notice', levy: l, kind: 'fee' })}>Fee notice</Button>}
+              {l.st.finalNoticeAvailable && <Button size="sm" kind="danger" onClick={() => setModal({ type: 'notice', levy: l, kind: 'final' })}>Final notice</Button>}
+              {l.payments?.length > 0 && <Button size="sm" onClick={() => setModal({ type: 'payments', levy: l })}>Receipts</Button>}
+            </div>) },
+        ]} />
+      </Card>
+
+      {modal?.type === 'pay' && <PaymentModal levy={modal.levy} onClose={() => setModal(null)} />}
+      {modal?.type === 'notice' && <NoticeModal levy={modal.levy} kind={modal.kind} onClose={() => setModal(null)} />}
+      {modal?.type === 'raise' && <RaiseModal budget={budget} onClose={() => setModal(null)} />}
+      {modal?.type === 'special' && <SpecialLevyModal onClose={() => setModal(null)} />}
+      {modal?.type === 'payments' && (
+        <FormModal title="Payments received" submitLabel="Close" onClose={() => setModal(null)} onSubmit={async () => {}}>
+          <ul className="facts field-wide">{modal.levy.payments.map((p) => (
+            <li key={p.id} className="row between"><span><D d={p.date} /> · {p.method} {p.ref && `· ${p.ref}`}</span><span className="row"><Money cents={p.amountCents} />
+              <Button size="sm" onClick={async () => { if (window.confirm('Reverse this payment? The cash book entry is removed too.')) { await run('reversePayment', { levyId: modal.levy.id, paymentId: p.id }); setModal(null); } }}>Reverse</Button></span></li>))}
+          </ul>
+        </FormModal>
+      )}
+    </>
+  );
+}
+
+function PaymentModal({ levy, onClose }) {
+  const { oc, run, today } = useOc();
+  const [f, setF] = useState({ amount: (outstandingCents(levy) / 100).toFixed(2), date: today, method: 'bank transfer', ref: '' });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <FormModal title={`Record payment — ${lotLabel(oc, levy.lotId)}`} onClose={onClose} submitLabel="Record payment" onSubmit={() => run('recordPayment', { levyId: levy.id, ...f })}>
+      <p className="muted field-wide">{levy.description} · owing {fmtMoney(outstandingCents(levy))}. The payment is also added to the cash book.</p>
+      <Field label="Amount ($)"><Input value={f.amount} onChange={s('amount')} inputMode="decimal" /></Field>
+      <Field label="Date received"><Input type="date" value={f.date} onChange={s('date')} /></Field>
+      <Field label="Method"><Select value={f.method} onChange={s('method')} options={['bank transfer', 'BPAY', 'cheque', 'cash']} /></Field>
+      <Field label="Bank reference"><Input value={f.ref} onChange={s('ref')} /></Field>
+    </FormModal>
+  );
+}
+
+function NoticeModal({ levy, kind, onClose }) {
+  const { oc, run, today } = useOc();
+  const lotLevies = oc.levies.filter((l) => l.lotId === levy.lotId && !l.voided && outstandingCents(l) > 0 && l.issueDate <= today);
+  const eligible = kind === 'final' ? lotLevies.filter((l) => levyStatus(oc, l, today).finalNoticeAvailable) : lotLevies;
+  const [ids, setIds] = useState(eligible.map((l) => l.id));
+  const [date, setDate] = useState(today);
+  const doc = () => (kind === 'final' ? docs.finalNotice(oc, levy.lotId, ids, { date }) : docs.feeNotice(oc, levy.lotId, ids, { date }));
+  const t5 = tierOf(oc) === 5;
+  return (
+    <FormModal title={`${kind === 'final' ? 'Final notice' : 'Fee notice'} — ${lotLabel(oc, levy.lotId)}`} onClose={onClose}
+      submitLabel={`Record ${kind} notice as given`} danger={kind === 'final'}
+      onSubmit={() => run('recordNotice', { type: kind, levyIds: ids, date, method: 'email' })}>
+      <div className="field-wide">
+        {kind === 'final'
+          ? <p>A final notice tells the owner the OC intends to apply to VCAT if the amount is not paid within 28 days <Ref>s 32</Ref>. Speak to the owner first — a payment plan is usually faster and cheaper.</p>
+          : <p>The fee notice gives the owner 28 days to pay and must state the interest rate (if any) and the dispute process <Ref>s 31</Ref>.{t5 ? ' Two-lot OCs need not use the approved form.' : ''}</p>}
+        {eligible.map((l) => (
+          <label key={l.id} className="check"><input type="checkbox" checked={ids.includes(l.id)} onChange={(e) => setIds((x) => (e.target.checked ? [...x, l.id] : x.filter((i) => i !== l.id)))} />
+            <span>{l.description} — {fmtMoney(outstandingCents(l))}</span></label>
+        ))}
+      </div>
+      <Field label="Notice date"><Input type="date" value={date} onChange={setDate} /></Field>
+      <div className="field"><span className="field-l">Document</span><Button onClick={() => openDocument(doc())} disabled={!ids.length}>Preview / print</Button></div>
+      <p className="muted small field-wide">Send the printed notice (email or post to the address for service), then record it here so the 28-day clocks start from the right date. Check consumer.vic.gov.au for the current approved form.</p>
+    </FormModal>
+  );
+}
+
+function RaiseModal({ budget, onClose }) {
+  const { oc, run } = useOc();
+  const [freq, setFreq] = useState(oc.settings.feeFrequency);
+  const plan = useMemo(() => { try { return planLevyRun(oc, budget, { frequency: freq }); } catch (e) { return { error: e.message }; } }, [oc, budget, freq]);
+  return (
+    <FormModal title={`Raise fees — FY ${budget.fy}`} wide onClose={onClose} submitLabel="Raise fees" onSubmit={() => run('raiseFees', { budgetId: budget.id, frequency: freq })}>
+      <Field label="Instalments"><Select value={freq} onChange={setFreq} options={[['quarterly', 'Quarterly'], ['half-yearly', 'Half-yearly'], ['annual', 'Annually'], ['monthly', 'Monthly']]} /></Field>
+      {plan.error ? <p className="form-err field-wide">{plan.error}</p> : (
+        <div className="field-wide">
+          <Table rowKey={(r) => r.id} rows={oc.lots} cols={[
+            { h: 'Lot', r: (l) => lotLabel(oc, l.id) },
+            { h: 'Liability', n: true, r: (l) => l.liability },
+            { h: `Annual${oc.profile.gstRegistered ? ' (incl GST)' : ''}`, n: true, r: (l) => <Money cents={plan.annualByLot[l.id]} /> },
+            { h: 'Per instalment', n: true, r: (l) => <Money cents={sum(plan.lines.filter((x) => x.lotId === l.id && x.period.index === 1), (x) => x.amountCents)} /> },
+          ]} />
+          <p className="muted small">Total {fmtMoney(plan.check.actualCents)} — reconciles to the approved budget{oc.profile.gstRegistered ? ' plus GST' : ''}: {plan.check.reconciles ? 'yes ✓' : 'NO'}. Each instalment's fee notice is dated 28 days before it falls due.</p>
+        </div>
+      )}
+    </FormModal>
+  );
+}
+
+function SpecialLevyModal({ onClose }) {
+  const { oc, run, today } = useOc();
+  const passed = oc.motions.filter((m) => m.status === 'passed');
+  const [f, setF] = useState({ amount: '', purpose: '', dueDate: addDays(today, 30), fund: 'admin', resolutionId: passed[passed.length - 1]?.id || '' });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <FormModal title="Special levy" onClose={onClose} submitLabel="Raise special levy" onSubmit={() => run('raiseSpecialLevy', f)}>
+      <p className="muted field-wide">For a cost outside the budget (e.g. driveway reseal). Needs an OC resolution <Ref>s 24</Ref>; shared by lot liability.</p>
+      <Field label="Total amount ($)"><Input value={f.amount} onChange={s('amount')} inputMode="decimal" /></Field>
+      <Field label="Due date" hint="At least 28 days away"><Input type="date" value={f.dueDate} onChange={s('dueDate')} /></Field>
+      <Field label="Purpose" wide><Input value={f.purpose} onChange={s('purpose')} /></Field>
+      <Field label="Fund"><Select value={f.fund} onChange={s('fund')} options={[['admin', 'Administrative fund'], ['maintenance', 'Maintenance fund']]} /></Field>
+      <Field label="Approving resolution"><Select value={f.resolutionId} onChange={s('resolutionId')} options={[['', '— select —'], ...passed.map((m) => [m.id, m.title])]} /></Field>
+    </FormModal>
+  );
+}
+
+// ============================================================ Money
+export function MoneyPage() {
+  const [tab, setTab] = useState('budget');
+  const { oc } = useOc();
+  return (
+    <>
+      <PageHeader title="Money" sub={<>Budget, cash book and financial statements <Ref>s 23, s 33, s 34</Ref></>} />
+      <Tabs value={tab} onChange={setTab} tabs={[['budget', 'Budget'], ['cashbook', 'Cash book'], ['statements', 'Financial statements'], ...(oc.profile.gstRegistered ? [['gst', 'GST']] : [])]} />
+      {tab === 'budget' && <BudgetTab />}
+      {tab === 'cashbook' && <CashbookTab />}
+      {tab === 'statements' && <StatementsTab />}
+      {tab === 'gst' && <GstTab />}
+    </>
+  );
+}
+
+const CATEGORIES = ['Insurance', 'Gardening & grounds', 'Cleaning', 'Common electricity', 'Water', 'Repairs & maintenance', 'Bank & admin', 'Valuation', 'Audit', 'Legal', 'Maintenance fund', 'Other'];
+
+function BudgetTab() {
+  const { oc, today, role, run } = useOc();
+  const fyNow = currentFy(oc, today);
+  const fyNext = financialYear(addDays(fyNow.end, 1), oc.settings.fyEnd);
+  const [fy, setFy] = useState(fyNow.label);
+  const fyObj = fy === fyNow.label ? fyNow : fyNext;
+  const budget = budgetFor(oc, fy);
+  const prev = oc.budgets.filter((b) => b.fy < fy).slice(-1)[0];
+  const [lines, setLines] = useState(null);
+  const [approve, setApprove] = useState(false);
+  const editing = lines !== null;
+  const view = editing ? lines : (budget?.lines || []).map((l) => ({ ...l, amount: (l.amountCents / 100).toFixed(2) }));
+  const startEdit = () => setLines((budget?.lines || prev?.lines || [{ fund: 'admin', category: 'Insurance', description: '', amountCents: 0 }]).map((l) => ({ ...l, id: budget ? l.id : undefined, amount: (l.amountCents / 100).toFixed(2) })));
+  const totalCents = sum(view, (l) => Math.round(Number(l.amount || 0) * 100));
+  const passed = oc.motions.filter((m) => m.status === 'passed');
+  const [resolutionId, setRes] = useState('');
+
+  return (
+    <>
+      <div className="row between wrap">
+        <select className="inp inp-sm" value={fy} onChange={(e) => { setFy(e.target.value); setLines(null); }} aria-label="Financial year">
+          <option value={fyNow.label}>FY {fyNow.label} (current)</option><option value={fyNext.label}>FY {fyNext.label} (next)</option>
+        </select>
+        {isAdmin(role) && budget?.status !== 'approved' && !editing && <div className="row"><Button onClick={startEdit}>{budget ? 'Edit draft' : prev ? `Start from FY ${prev.fy}` : 'Create budget'}</Button>{budget && <Button kind="primary" onClick={() => setApprove(true)}>Approve budget…</Button>}</div>}
+      </div>
+      <Card title={`Budget FY ${fy}`} action={budget && <Badge status={budget.status === 'approved' ? 'passed' : 'draft'}>{budget.status}</Badge>} pad={false}>
+        {!view.length && !editing ? <Empty title="No budget yet">Budget lines are entered ex GST. Approve the budget by OC resolution (at the AGM or by ballot) before raising fees.</Empty> : (
+          <div className="tbl-wrap"><table className="tbl">
+            <thead><tr><th>Fund</th><th>Category</th><th>Description</th><th className="n">Amount (ex GST)</th>{editing && <th />}</tr></thead>
+            <tbody>
+              {view.map((l, i) => (
+                <tr key={l.id || i}>
+                  <td>{editing ? <select className="inp inp-sm" value={l.fund} onChange={(e) => setLines((x) => x.map((y, j) => (j === i ? { ...y, fund: e.target.value } : y)))}><option value="admin">Admin</option><option value="maintenance">Maintenance</option></select> : l.fund === 'maintenance' ? 'Maintenance' : 'Admin'}</td>
+                  <td>{editing ? <select className="inp inp-sm" value={l.category} onChange={(e) => setLines((x) => x.map((y, j) => (j === i ? { ...y, category: e.target.value } : y)))}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select> : l.category}</td>
+                  <td>{editing ? <input className="inp inp-sm" value={l.description || ''} onChange={(e) => setLines((x) => x.map((y, j) => (j === i ? { ...y, description: e.target.value } : y)))} /> : l.description}</td>
+                  <td className="n">{editing ? <input className="inp inp-sm n" value={l.amount} inputMode="decimal" onChange={(e) => setLines((x) => x.map((y, j) => (j === i ? { ...y, amount: e.target.value } : y)))} /> : fmtMoney(l.amountCents)}</td>
+                  {editing && <td><Button size="sm" onClick={() => setLines((x) => x.filter((_, j) => j !== i))}>✕</Button></td>}
+                </tr>
+              ))}
+              <tr className="total"><td colSpan={3}>Total</td><td className="n">{fmtMoney(totalCents)}</td>{editing && <td />}</tr>
+            </tbody>
+          </table></div>
+        )}
+        {editing && (
+          <div className="card-b row between">
+            <Button onClick={() => setLines((x) => [...x, { fund: 'admin', category: 'Other', description: '', amount: '' }])}>+ Line</Button>
+            <div className="row"><Button onClick={() => setLines(null)}>Cancel</Button>
+              <Button kind="primary" onClick={async () => { await run('saveBudget', { fyStart: fyObj.start, lines }); setLines(null); }}>Save draft</Button></div>
+          </div>
+        )}
+      </Card>
+      {view.length > 0 && !editing && <BudgetShares budget={budget} />}
+      {approve && (
+        <FormModal title={`Approve budget FY ${fy}`} onClose={() => setApprove(false)} submitLabel="Approve" onSubmit={() => run('approveBudget', { id: budget.id, resolutionId })}>
+          <p className="field-wide">Fees are fixed by OC resolution <Ref>s 23</Ref>. Select the resolution that approved this budget (passed at the AGM or by ballot). No resolution yet? Create a motion in <a href="#/meetings">Meetings & votes</a>.</p>
+          <Field label="Resolution" wide><Select value={resolutionId} onChange={setRes} options={[['', tierOf(oc) === 5 ? '— agreed by both owners (tier 5) —' : '— select —'], ...passed.map((m) => [m.id, `${m.title} (${m.decidedAt || ''})`])]} /></Field>
+        </FormModal>
+      )}
+    </>
+  );
+}
+
+function BudgetShares({ budget }) {
+  const { oc } = useOc();
+  let plan;
+  try { plan = planLevyRun(oc, budget); } catch { return null; }
+  return (
+    <Card title="What each lot pays" pad={false}>
+      <Table rows={oc.lots} cols={[
+        { h: 'Lot', r: (l) => lotLabel(oc, l.id) },
+        { h: 'Liability', n: true, r: (l) => `${l.liability} / ${sum(oc.lots, (x) => Number(x.liability))}` },
+        { h: 'Per year', n: true, r: (l) => <Money cents={plan.annualByLot[l.id]} /> },
+        { h: `Per ${{ quarterly: 'quarter', 'half-yearly': 'half-year', annual: 'year', monthly: 'month' }[oc.settings.feeFrequency]}`, n: true, r: (l) => <Money cents={sum(plan.lines.filter((x) => x.lotId === l.id && x.period.index === 1), (x) => x.amountCents)} /> },
+      ]} />
+    </Card>
+  );
+}
+
+function CashbookTab() {
+  const { oc, today, role, run } = useOc();
+  const [add, setAdd] = useState(null);
+  const fy = currentFy(oc, today);
+  const [range, setRange] = useState('fy');
+  const rows = [...oc.transactions].filter((t) => range === 'all' || (t.date >= fy.start && t.date <= fy.end)).sort((a, b) => (a.date < b.date ? 1 : -1));
+  const bal = fundBalances(oc, today);
+  return (
+    <>
+      <div className="stats">
+        <Stat label="Administrative fund" value={fmtMoney(bal.admin)} />
+        <Stat label="Maintenance fund" value={fmtMoney(bal.maintenance)} />
+        <Stat label="Total cash" value={fmtMoney(bal.total)} sub="Should match your bank statement" />
+      </div>
+      <div className="row between wrap">
+        <select className="inp inp-sm" value={range} onChange={(e) => setRange(e.target.value)} aria-label="Range"><option value="fy">FY {fy.label}</option><option value="all">All entries</option></select>
+        <div className="row">
+          <Button onClick={() => downloadCsv(`cashbook-${oc.profile.planNumber || 'oc'}.csv`, [['Date', 'Type', 'Fund', 'Category', 'Payee', 'Description', 'Amount', 'GST', 'Invoice', 'Approval'], ...rows.map((t) => [t.date, t.type, t.fund, t.category, t.payee, t.description, (t.amountCents / 100).toFixed(2), (t.gstCents / 100).toFixed(2), t.invoiceNo || '', t.approval || ''])])}>Export CSV</Button>
+          {isAdmin(role) && <><Button onClick={() => setAdd('income')}>+ Income</Button><Button kind="primary" onClick={() => setAdd('expense')}>+ Expense</Button></>}
+        </div>
+      </div>
+      <Card pad={false}>
+        <Table rows={rows} empty={<Empty title="No entries">Record every payment in or out of the OC bank account. Levy payments are added automatically.</Empty>} cols={[
+          { h: 'Date', r: (t) => <D d={t.date} /> },
+          { h: 'Category', r: (t) => <>{t.category}<div className="muted small">{t.fund === 'maintenance' ? 'Maintenance fund' : 'Admin fund'}</div></> },
+          { h: 'Payee / description', r: (t) => <>{t.payee}<div className="muted small">{t.description}{t.invoiceNo ? ` · inv ${t.invoiceNo}` : ''}</div></> },
+          { h: 'Approval', r: (t) => <span className="small muted">{t.approval || (t.levyId ? 'Levy receipt' : t.resolutionId ? 'Resolution' : '')}</span> },
+          { h: 'In', n: true, r: (t) => (t.type === 'income' ? <Money cents={t.amountCents} /> : '') },
+          { h: 'Out', n: true, r: (t) => (t.type === 'expense' ? <Money cents={t.amountCents} /> : '') },
+          { h: '', r: (t) => isAdmin(role) && !t.levyId && <Button size="sm" onClick={async () => { if (window.confirm('Delete this cash book entry?')) await run('deleteTransaction', { id: t.id }); }}>Delete</Button> },
+        ]} />
+      </Card>
+      {add && <TxModal type={add} onClose={() => setAdd(null)} />}
+    </>
+  );
+}
+
+function TxModal({ type, onClose }) {
+  const { oc, run, today } = useOc();
+  const passed = oc.motions.filter((m) => m.status === 'passed');
+  const [f, setF] = useState({ type, date: today, fund: 'admin', category: type === 'income' ? 'Other income' : 'Repairs & maintenance', payee: '', description: '', amount: '', gst: '', invoiceNo: '', approval: '', resolutionId: '' });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <FormModal title={type === 'income' ? 'Record income' : 'Record expense'} onClose={onClose} onSubmit={() => run('addTransaction', f)}>
+      <Field label="Date"><Input type="date" value={f.date} onChange={s('date')} /></Field>
+      <Field label="Fund"><Select value={f.fund} onChange={s('fund')} options={[['admin', 'Administrative fund'], ['maintenance', 'Maintenance fund']]} /></Field>
+      <Field label="Category"><Select value={f.category} onChange={s('category')} options={type === 'income' ? ['Other income', 'Interest', 'Certificate fees', 'Insurance claim', 'Levies (fees)'] : CATEGORIES} /></Field>
+      <Field label={type === 'income' ? 'From' : 'Paid to'}><Input value={f.payee} onChange={s('payee')} /></Field>
+      <Field label="Amount incl. GST ($)"><Input value={f.amount} onChange={s('amount')} inputMode="decimal" /></Field>
+      <Field label="GST included ($)" hint="Leave blank if none"><Input value={f.gst} onChange={s('gst')} inputMode="decimal" /></Field>
+      <Field label="Description" wide><Input value={f.description} onChange={s('description')} /></Field>
+      {type === 'expense' && <>
+        <Field label="Invoice number"><Input value={f.invoiceNo} onChange={s('invoiceNo')} /></Field>
+        <Field label="Approved by" hint="Who authorised this payment (e.g. 'AGM budget', 'chair + secretary 3 Nov')"><Input value={f.approval} onChange={s('approval')} /></Field>
+        <Field label="…or link a resolution" wide><Select value={f.resolutionId} onChange={s('resolutionId')} options={[['', '— none —'], ...passed.map((m) => [m.id, m.title])]} /></Field>
+      </>}
+    </FormModal>
+  );
+}
+
+function StatementsTab() {
+  const { oc, today, role, run } = useOc();
+  const fyNow = currentFy(oc, today);
+  const fyPrev = financialYear(addDays(fyNow.start, -1), oc.settings.fyEnd);
+  const [which, setWhich] = useState('prev');
+  const fy = which === 'prev' ? fyPrev : fyNow;
+  const fs = useMemo(() => financialStatement(oc, fy), [oc, fy.label]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [ob, setOb] = useState(null);
+  return (
+    <>
+      <div className="row between wrap">
+        <select className="inp inp-sm" value={which} onChange={(e) => setWhich(e.target.value)} aria-label="Year"><option value="prev">FY {fyPrev.label} (last year)</option><option value="now">FY {fyNow.label} (year to date)</option></select>
+        <div className="row">
+          {isAdmin(role) && <Button onClick={() => setOb({ date: oc.settings.openingBalance?.date || fyPrev.start, admin: ((oc.settings.openingBalance?.adminCents || 0) / 100).toFixed(2), maintenance: ((oc.settings.openingBalance?.maintenanceCents || 0) / 100).toFixed(2) })}>Opening balances</Button>}
+          <Button kind="primary" onClick={() => openDocument(docs.financialStatementDoc(oc, fy))}>Print statements</Button>
+        </div>
+      </div>
+      <p className="muted">A tier 4 OC that levies fees must prepare annual financial statements and send them with the AGM notice <Ref>s 34, s 72(2)(d)</Ref>. These are generated from your cash book on a cash basis.</p>
+      <div className="grid2">
+        {fs.funds.map((f) => (
+          <Card key={f.fund} title={f.label}>
+            <ul className="facts">
+              <li className="row between"><span>Opening balance</span><Money cents={f.openingCents} /></li>
+              {f.income.map((i) => <li key={i.category} className="row between"><span>{i.category}</span><Money cents={i.amountCents} /></li>)}
+              {f.expenses.map((i) => <li key={i.category} className="row between"><span>{i.category}</span><Money cents={-i.amountCents} /></li>)}
+              <li className="row between strong"><span>Closing balance</span><Money cents={f.closingCents} /></li>
+            </ul>
+          </Card>
+        ))}
+      </div>
+      <div className="stats">
+        <Stat label="Total income" value={fmtMoney(fs.totals.incomeCents)} />
+        <Stat label="Total expenditure" value={fmtMoney(fs.totals.expenseCents)} />
+        <Stat label="Fees receivable at year end" value={fmtMoney(fs.receivablesCents)} />
+        <Stat label="Reconciles" value={fs.reconciles ? 'Yes' : 'No'} tone={fs.reconciles ? 'green' : 'red'} />
+      </div>
+      {ob && (
+        <FormModal title="Opening balances" onClose={() => setOb(null)} onSubmit={() => run('updateSettings', { openingBalance: ob })}>
+          <p className="muted field-wide">Cash in the OC bank account on the day you started using the portal.</p>
+          <Field label="As at"><Input type="date" value={ob.date} onChange={(v) => setOb((x) => ({ ...x, date: v }))} /></Field>
+          <Field label="Administrative fund ($)"><Input value={ob.admin} onChange={(v) => setOb((x) => ({ ...x, admin: v }))} /></Field>
+          <Field label="Maintenance fund ($)"><Input value={ob.maintenance} onChange={(v) => setOb((x) => ({ ...x, maintenance: v }))} /></Field>
+        </FormModal>
+      )}
+    </>
+  );
+}
+
+function GstTab() {
+  const { oc, today } = useOc();
+  const fy = currentFy(oc, today);
+  const quarters = [0, 1, 2, 3].map((i) => ({ start: addMonths(fy.start, i * 3), end: addDays(addMonths(fy.start, (i + 1) * 3), -1), label: `Q${i + 1}` }));
+  return (
+    <Card title={`GST summary FY ${fy.label} (cash basis)`} pad={false}>
+      <Table rowKey={(q) => q.label} rows={quarters.map((q) => ({ ...q, ...gstSummary(oc, q) }))} cols={[
+        { h: 'Quarter', r: (q) => <>{q.label} <span className="muted small"><D d={q.start} /> – <D d={q.end} /></span></> },
+        { h: 'G1 sales', n: true, r: (q) => <Money cents={q.g1} /> },
+        { h: '1A GST on sales', n: true, r: (q) => <Money cents={q.gstOnSales} /> },
+        { h: 'G11 purchases', n: true, r: (q) => <Money cents={q.g11} /> },
+        { h: '1B GST credits', n: true, r: (q) => <Money cents={q.gstOnPurchases} /> },
+        { h: 'Net payable', n: true, r: (q) => <Money cents={q.net} /> },
+      ]} />
+      <p className="card-b muted small">Give these figures to your accountant to lodge the BAS. The portal does not lodge with the ATO.</p>
+    </Card>
+  );
+}
+

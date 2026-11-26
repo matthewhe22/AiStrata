@@ -1,4 +1,19 @@
-# StrataFlow — Demo
+# AiStrata / StrataFlow
+
+This repo contains three things:
+
+| Path | What | Hosted on |
+|---|---|---|
+| `website/` + `website/oc/` + `oc-portal/` + `oc-core/` | Marketing site **and the Self-Managed OC Portal** for Victorian owners corporations run by the owners themselves (3-lot tier 4 first) — see [docs/SELF_MANAGED_OC_PORTAL.md](docs/SELF_MANAGED_OC_PORTAL.md) | Cloudflare Pages (`website/deploy.sh`) |
+| `web/` + `server/` + `api/` | StrataFlow demo app for professional strata managers | Vercel |
+| `worker/` | Contact-form Worker | Cloudflare Workers |
+
+Quick start for the OC portal: `npm install && (cd website && npm install) && npm test && npm run oc:dev`
+then open http://localhost:8788/oc/ (or `/oc/?demo=1` for the 3-lot demo).
+
+---
+
+# StrataFlow — Manager demo (`web/`)
 
 AI workflow automation for strata managers. Full-stack demo: Express REST API backend + React frontend, installable as a PWA.
 

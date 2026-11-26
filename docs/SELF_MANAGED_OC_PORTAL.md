@@ -1,0 +1,139 @@
+# AiStrata — Self-Managed OC Portal
+
+A one-stop portal for **owners corporations in Victoria that are run by the lot owners themselves**,
+with no professional OC manager. It is designed first for **3-lot OCs (tier 4)** and also handles
+2-lot (tier 5) and other small tier 4 OCs (up to 9 lots).
+
+Live path: `https://strataflow.work/oc/` · demo with no sign-in: `/oc/?demo=1`.
+
+> General information based on the *Owners Corporations Act 2006* (Vic) and the
+> *Owners Corporations Regulations 2018*. It is not legal advice. Section numbers were checked
+> against the AustLII consolidation in November 2026; approved forms and fee units must be
+> confirmed with Consumer Affairs Victoria each financial year.
+
+---
+
+## What owners can do
+
+| Area | What the portal does | Law |
+|---|---|---|
+| **Compliance calendar** | Works out every obligation for the OC's tier from its own records: AGM due date, notice deadlines, budget, fee run, financial statements, insurance renewals, 5-year valuation, certificate deadlines, arrears steps, open repairs, disputes. Overdue / due-soon / upcoming, each with the section, why it matters and the next step. | s 7, 7A |
+| **Lots & register** | Lots, owners, joint owners, agents, addresses for service, entitlement and liability, ownership history on sale, contracts, notices/orders served on the OC. Prints the statutory register; CSV export. | s 147–148 |
+| **Budget & fees** | Draft budget (admin + maintenance funds, ex GST) → approval **only with a passed resolution** → fee run split by lot liability, GST grossed up when registered, reconciled to the budget to the cent. Special levies. | s 23, 24, 28 |
+| **Levies & arrears** | Per-lot balances; the statutory ladder *fee notice (28 days) → final notice → VCAT*. Final notices are blocked until legally available. Penalty interest only if adopted by resolution and capped at the Penalty Interest Rates Act rate. Printable fee notice and final notice with every element the sections require. | s 29, 31, 32, 163 |
+| **Money** | Cash book (levy receipts post automatically), opening balances, **every expense needs an approval record** (the chairperson alone has no spending authority), duplicate-invoice guard, CSV export, financial statements (income & expenditure per fund, statement of position, budget vs actual), GST summary when registered. | s 27, 33, 34 |
+| **Meetings & votes** | AGM scheduling with the s 71 agenda pre-built; 14-day notice enforced; notice pack (agenda, special-resolution text, proxy form, quorum maths, documents list); attendance and quorum; automatic tallies (ordinary, special, unanimous, interim, interim special); minutes with the s 78(4) notice when there was no quorum. **Ballots** with 14-day notice and quorum-of-returns rule — ideal for 3 lots. Owners vote for their own lot. | s 69–99 |
+| **Insurance** | Building and public liability policies, $20m PL minimum check, renewal reminders, 5-yearly valuations (added to the AGM agenda). Tier 5 exemption explained. | s 59, 60, 65 |
+| **Repairs** | Any owner can report; quotes; approval needs a resolution or recorded authority; history log. | s 46, 52 |
+| **OC certificates** | Request register, fee capped at the statutory maximum for the turnaround, 10-business-day deadline from payment, certificate generated from records with the required attachments list; fee posts to the cash book. | s 151 |
+| **Disputes** | Grievance procedure (model rule 6), notice to rectify, final notice, CAV, VCAT — each step dated; reported to the AGM. | s 152–159 |
+| **Documents** | Records vault (PDF/images/Office up to 5 MB, or links), 7-year retention warning on delete. | s 144–146 |
+| **Ask AiStrata** | Q&A grounded in the Act and the OC's own data. Uses Claude when `ANTHROPIC_API_KEY` is configured; otherwise a deterministic rules engine with section citations that declines to guess. | — |
+| **Access** | Administrators (office holders) change records; owners view, vote for their lot, report repairs and raise complaints. Other owners' emails/phones are hidden from non-admins. Invite by email. Full audit trail. | s 146 |
+
+### Why 3 lots is special
+
+The portal shows the thresholds for the actual OC. For 3 lots with one vote each:
+quorum = **2 lots** (s 77); a special resolution at a meeting needs **all 3** (75% of 3, s 96),
+or an interim special resolution with 2 for and 0 against (s 97); by ballot a special resolution
+is 75% of **lot entitlement**, so the answer depends on the plan's entitlements.
+
+---
+
+## Architecture
+
+```
+oc-core/            Pure domain engine (no dependencies, runs in browser + Workers)
+  src/law.js          Tiers, statutory constants, fee-unit caps, section summaries
+  src/model.js        OC document shape + selectors
+  src/levies.js       Fee run (largest-remainder allocation), balances, arrears ladder, interest
+  src/voting.js       Quorum, thresholds, tallies (s 77, 78, 86, 89, 95–97)
+  src/compliance.js   Obligation calendar derived from data
+  src/finance.js      Fund balances, financial statements, GST summary
+  src/commands.js     applyCommand(): every write, validated, permission-checked, audited
+  src/invariants.js   Health checks adapted from the OC System Foundation invariants
+  src/documents.js    Printable fee/final notices, AGM notice pack, minutes, ballot, register,
+                      s 151 certificate, financial statements
+  src/assistant.js    Grounding for Claude + offline rules answers
+  src/seed.js         3-lot demo OC (built through applyCommand)
+  test/core.test.js   24 unit tests
+oc-portal/src/      React UI (bundled by esbuild into website/oc/app.js)
+website/oc/         Portal shell + CSS (served by Cloudflare Pages)
+website/functions/api/oc/   Pages Functions: list, create, get, action, file, assistant
+website/functions/api/_lib/oc-store.js   KV storage, membership, invites, optimistic concurrency
+tests/oc-api.test.mjs        API integration test (auth, invites, permissions, 409s, files)
+scripts/oc-dev-server.mjs    Local server: static site + real Functions on an in-memory KV
+```
+
+Design rules taken from the OC System Foundation pack:
+
+- **Every write goes through one command engine** (`applyCommand`) — same code in the browser
+  demo and in production; every write is versioned, re-read after saving and audited.
+- **Statutory outputs are reproducible** — notices, statements, register and certificates are
+  generated from stored data only, never hand-edited.
+- **Money is integer cents** and fee runs reconcile to the budget to the cent (invariant tested).
+- **Human gates are explicit** — budget approval, special levies, penalty interest and work
+  approval need a passed resolution; expenses need an approval record; deleting records needs
+  confirmation.
+- **The law outranks configuration** — interest rate cap, certificate fee cap, 14-day notice,
+  28-day final-notice gate and PL minimum are enforced in the engine, not in the UI.
+- **Silence is a state** — the calendar says "all caught up" rather than inventing work.
+
+### Storage (Cloudflare KV, binding `SF_KV` — the same namespace used for accounts)
+
+| Key | Value |
+|---|---|
+| `oc:<ocId>` | The OC document (JSON, `version` for optimistic concurrency) |
+| `userocs:<userId>` | OC ids a user belongs to |
+| `ocinvite:<email>` | Pending invitations, claimed at the invitee's next sign-in |
+| `ocfile:<ocId>:<fileId>` | Uploaded file (base64, ≤ 5 MB) |
+
+A 3-lot OC's document is a few hundred KB at most after years of use, well within KV limits.
+
+### What was carried over from EasiStrata (reference repo)
+
+| EasiStrata | AiStrata equivalent |
+|---|---|
+| `scripts/billing/billing_cal.py` (`BillingCal`, `allocate_levy`, 28-day billing lead, GST ×1.1, admin/maintenance accounts) | `oc-core/src/levies.js` — same model, but exact to the cent and no MySQL |
+| `property.models` (`Property`, `Lot`, `OCMaster`, `LotOCMap` entitlement/liability) | `oc-core/src/model.js` lots/profile |
+| `strata.models.AGM` + `scripts/agm/agm_notice.py` validation (budget, insurance, last minutes) | `commands.createMeeting` + `documents.meetingNotice` + compliance checks |
+| `scripts/oc_cert/oc_cert.py` (rules, last AGM minutes, statement of advice, FS, certificate of currency) | `documents.certificateDoc` attachments list |
+| `strata.models.Insurance` | `insurance` records with s 148(j) fields |
+| `finance` invoices/billing/GL | simplified cash book + statements suited to a 3-lot OC |
+
+---
+
+## Running locally
+
+```bash
+npm install                  # root: React, esbuild
+(cd website && npm install)  # Functions: @anthropic-ai/sdk
+npm test                     # 24 domain tests + API integration test
+npm run oc:dev               # builds and serves http://localhost:8788/oc/
+```
+
+Optional: `ANTHROPIC_API_KEY=... npm run oc:dev` to use Claude for "Ask AiStrata".
+
+## Deploying (Cloudflare Pages project `strataflow`)
+
+`bash website/deploy.sh` now builds `website/oc/app.js` and installs the Functions' dependencies
+before uploading. Project settings needed (Pages → Settings):
+
+1. **KV binding** `SF_KV` (already used by accounts).
+2. **Compatibility flag** `nodejs_compat` (already required by the auth Functions).
+3. **Secret** `SESSION_SECRET` (already set).
+4. *(Optional)* **Secret** `ANTHROPIC_API_KEY` — enables Claude answers (model `claude-opus-5-5`,
+   server-side refusal fallback on). Only a data-minimised snapshot is sent: no owner emails,
+   phone numbers or bank details. Without the key the rules engine answers.
+
+After deploy, `GET /api/oc/list` should return `401` JSON when signed out.
+
+## Known limits / next steps
+
+- Notices are generated for print/PDF and recorded as sent; the portal does not email them yet
+  (the existing `worker/` `send_email` binding could be extended).
+- Business-day deadlines skip weekends but not Victorian public holidays.
+- Approved forms (fee notice, final notice, notice to rectify) follow the sections' required
+  content; check CAV for the current form layouts and update `FEE_UNIT` each 1 July.
+- Bank feeds are not connected; payments are recorded manually (CSV import is a natural addition).
+- Multi-OC plans (OC1/OC2…) are modelled as separate OCs in the portal.
