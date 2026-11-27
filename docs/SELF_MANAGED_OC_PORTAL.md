@@ -21,6 +21,7 @@ Live path: `https://strataflow.work/oc/` · demo with no sign-in: `/oc/?demo=1`.
 | **Lots & register** | Lots, owners, joint owners, agents, addresses for service, entitlement and liability, ownership history on sale, contracts, notices/orders served on the OC. Prints the statutory register; CSV export. | s 147–148 |
 | **Budget & fees** | Draft budget (admin + maintenance funds, ex GST) → approval **only with a passed resolution** → fee run split by lot liability, GST grossed up when registered, reconciled to the budget to the cent. Special levies. | s 23, 24, 28 |
 | **Levies & arrears** | Per-lot balances; the statutory ladder *fee notice (28 days) → final notice → VCAT*. Final notices are blocked until legally available. Penalty interest only if adopted by resolution and capped at the Penalty Interest Rates Act rate. Printable fee notice and final notice with every element the sections require. | s 29, 31, 32, 163 |
+| **Bank import** | Upload the OC account's CSV export (CBA, NAB, ANZ, Westpac and other Australian formats). Deposits are matched to fees by the lot reference on fee notices or by amount, already-recorded payments are flagged, and the administrator confirms before anything is saved (all or nothing). | s 28 |
 | **Money** | Cash book (levy receipts post automatically), opening balances, **every expense needs an approval record** (the chairperson alone has no spending authority), duplicate-invoice guard, CSV export, financial statements (income & expenditure per fund, statement of position, budget vs actual), GST summary when registered. | s 27, 33, 34 |
 | **Meetings & votes** | AGM scheduling with the s 71 agenda pre-built; 14-day notice enforced; notice pack (agenda, special-resolution text, proxy form, quorum maths, documents list); attendance and quorum; automatic tallies (ordinary, special, unanimous, interim, interim special); minutes with the s 78(4) notice when there was no quorum. **Ballots** with 14-day notice and quorum-of-returns rule — ideal for 3 lots. Owners vote for their own lot. | s 69–99 |
 | **Insurance** | Building and public liability policies, $20m PL minimum check, renewal reminders, 5-yearly valuations (added to the AGM agenda). Tier 5 exemption explained. | s 59, 60, 65 |
@@ -161,6 +162,8 @@ Four reviews (lot owner, engineer, UX designer, Victorian OC manager) found gaps
 
 Round 2 added email delivery (invites, notices with consent, reminders), the getting-started checklist, grouped and role-specific navigation, and accessibility fixes (dialog focus/trap and focus return, a bug where dialogs re-focused the first field on every keystroke, WCAG AA colour contrast, visible focus rings, skip link, `aria-current`/`aria-expanded`/`aria-pressed`, keyboard tabs, dismissible toasts, mobile drawer with scrim and Escape, documents open with a Print button instead of auto-printing, "Option available" instead of "Overdue" for optional arrears steps, health score never green while something is overdue).
 
+Round 4 added Victorian public holidays to business-day deadlines and the bank statement import.
+
 Round 3 added the Part 10 workflow and notices (s 153–157), the rules workflow (s 138–142), the essential safety measures register, repair photos, an accessible confirmation dialog in place of the browser's `confirm()`, and optional Durable Object storage.
 
 ## Known limits / next steps
@@ -169,8 +172,8 @@ Round 3 added the Part 10 workflow and notices (s 153–157), the rules workflow
 - The essential-safety-measures schedule depends on the occupancy permit or maintenance determination; the portal does not know which measures a building has — copy them in.
 - Emailed notices are HTML emails (no PDF attachment yet); owners without email consent still need a printed copy posted.
   (the existing `worker/` `send_email` binding could be extended).
-- Business-day deadlines skip weekends but not Victorian public holidays.
+- Business-day deadlines (certificates s 151, the s 89B(3) arrears cut-off) skip weekends and Victorian public holidays (Public Holidays Act 1993), including additional days. Melbourne Cup Day is treated as a holiday (metropolitan Melbourne); the Friday before the AFL Grand Final is listed to 2026 and estimated as the last Friday in September after that — add each year's gazetted date to `GRAND_FINAL_EVE` in `oc-core/src/util.js`.
 - Approved forms (fee notice, final notice, notice to rectify) follow the sections' required
   content; check CAV for the current form layouts and update `FEE_UNIT` each 1 July.
-- Bank feeds are not connected; payments are recorded manually (CSV import is a natural addition).
+- Bank feeds are not connected. Payments can be imported from a bank CSV export (Levies → Import bank statement): deposits are matched by the `LOT<n>` reference or by amount, reviewed, then recorded in one step. Overpayments are not stored as credits.
 - Multi-OC plans (OC1/OC2…) are modelled as separate OCs in the portal.

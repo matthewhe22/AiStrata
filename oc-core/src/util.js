@@ -119,27 +119,92 @@ export function daysBetween(a, b) {
   return Math.round((parseDate(b) - parseDate(a)) / 86400000);
 }
 
-/** Business days (Mon–Fri). Public holidays are not modelled — the result is a
- *  conservative *latest* date only if no holidays intervene; the UI says so. */
+// ------------------------------------------------------------------ Victorian public holidays
+// Public Holidays Act 1993 (Vic). Business days exclude weekends and these days.
+// Melbourne Cup Day is a holiday in metropolitan Melbourne (some regional councils
+// substitute another day). The Friday before the AFL Grand Final is set each year by
+// the Government: known dates are listed; otherwise the last Friday in September is
+// assumed (the usual date) — an estimate, flagged by `estimated`.
+const GRAND_FINAL_EVE = { 2024: '2024-09-27', 2025: '2025-09-26', 2026: '2026-09-25' };
+
+const ymd = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+const weekday = (s) => parseDate(s).getUTCDay();
+function nthWeekday(y, m, wd, n) {
+  let d = 1;
+  while (weekday(ymd(y, m, d)) !== wd) d += 1;
+  return ymd(y, m, d + 7 * (n - 1));
+}
+function easterSunday(y) { // anonymous Gregorian algorithm
+  const a = y % 19; const b = Math.floor(y / 100); const c = y % 100;
+  const d = Math.floor(b / 4); const e = b % 4; const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3); const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4); const k = c % 4; const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  return ymd(y, month, ((h + l - 7 * m + 114) % 31) + 1);
+}
+
+const holidayCache = new Map();
+/** Victorian public holidays for a year: [{ date, name, estimated? }]. */
+export function vicPublicHolidays(y) {
+  if (holidayCache.has(y)) return holidayCache.get(y);
+  const out = [];
+  const add = (date, name, extra = {}) => out.push({ date, name, ...extra });
+  const nextMonday = (s) => addDays(s, weekday(s) === 6 ? 2 : 1);
+  const fixed = (m, d, name) => { const s = ymd(y, m, d); add(s, name); if ([0, 6].includes(weekday(s))) add(nextMonday(s), `${name} (additional day)`); };
+  fixed(1, 1, "New Year's Day");
+  fixed(1, 26, 'Australia Day');
+  add(nthWeekday(y, 3, 1, 2), 'Labour Day');
+  const easter = easterSunday(y);
+  add(addDays(easter, -2), 'Good Friday');
+  add(addDays(easter, -1), 'Saturday before Easter Sunday');
+  add(easter, 'Easter Sunday');
+  add(addDays(easter, 1), 'Easter Monday');
+  add(ymd(y, 4, 25), 'ANZAC Day');
+  add(nthWeekday(y, 6, 1, 2), "King's Birthday");
+  if (GRAND_FINAL_EVE[y]) add(GRAND_FINAL_EVE[y], 'Friday before the AFL Grand Final');
+  else { let d = ymd(y, 9, 30); while (weekday(d) !== 5) d = addDays(d, -1); add(d, 'Friday before the AFL Grand Final', { estimated: true }); }
+  add(nthWeekday(y, 11, 2, 1), 'Melbourne Cup Day');
+  const xmas = ymd(y, 12, 25);
+  add(xmas, 'Christmas Day');
+  add(ymd(y, 12, 26), 'Boxing Day');
+  const xw = weekday(xmas);
+  if (xw === 6) { add(ymd(y, 12, 27), 'Christmas Day (additional day)'); add(ymd(y, 12, 28), 'Boxing Day (additional day)'); }
+  if (xw === 5) add(ymd(y, 12, 28), 'Boxing Day (additional day)');
+  if (xw === 0) add(ymd(y, 12, 27), 'Christmas Day (additional day)');
+  out.sort((a, b) => (a.date < b.date ? -1 : 1));
+  holidayCache.set(y, out);
+  return out;
+}
+
+export function isPublicHoliday(s) {
+  return vicPublicHolidays(Number(s.slice(0, 4))).some((h) => h.date === s);
+}
+
+/** Monday–Friday and not a Victorian public holiday. */
+export function isBusinessDay(s) {
+  const wd = weekday(s);
+  return wd !== 0 && wd !== 6 && !isPublicHoliday(s);
+}
+
+/** The date `n` business days after `s` (weekends and Victorian public holidays skipped). */
 export function addBusinessDays(s, n) {
   let d = s;
   let left = n;
   while (left > 0) {
     d = addDays(d, 1);
-    const wd = parseDate(d).getUTCDay();
-    if (wd !== 0 && wd !== 6) left -= 1;
+    if (isBusinessDay(d)) left -= 1;
   }
   return d;
 }
 
-/** The business day `n` business days before `s` (weekends skipped; public holidays not modelled). */
+/** The business day `n` business days before `s`. */
 export function subBusinessDays(s, n) {
   let d = s;
   let left = n;
   while (left > 0) {
     d = addDays(d, -1);
-    const wd = parseDate(d).getUTCDay();
-    if (wd !== 0 && wd !== 6) left -= 1;
+    if (isBusinessDay(d)) left -= 1;
   }
   return d;
 }

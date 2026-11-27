@@ -234,3 +234,4 @@ details summary { cursor: pointer; color: var(--ink-2); font-weight: 500; margin
 .photos img { width: 88px; height: 88px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line, #E5E7EB); display: block; }
 .pre-wrap { white-space: pre-wrap; font: inherit; margin: 8px 0; }
 .red { color: var(--red); font-weight: 600; }
+.table-wrap { overflow-x: auto; }

@@ -3,7 +3,7 @@ import React, { useMemo, useState } from 'react';
 import {
   levyStatus, outstandingCents, lotBalance, planLevyRun, budgetFor, budgetTotals, currentFy, financialYear,
   financialStatement, gstSummary, fundBalances, lotLabel, ownerNames, fmtMoney, addDays, addMonths, docs, sum, tierOf,
-  currentAnnualFeesCents, STATUTORY, noticeRecipients,
+  currentAnnualFeesCents, STATUTORY, noticeRecipients, readBankCsv, matchDeposits, allocateDeposits,
 } from '../../oc-core/src/index.js';
 import { useOc } from './ctx.js';
 import { usableResolutions, resolutionOptions } from './resolutions.js';
@@ -12,6 +12,64 @@ import {
   openDocument, downloadCsv, Ref, confirmDialog } from './ui.jsx';
 
 const isAdmin = (role) => role === 'admin';
+
+// ============================================================ Bank statement import
+const MATCH_LABEL = { matched: ['paid', 'Matched'], partial: ['due_soon', 'Part matched'], duplicate: ['withdrawn', 'Already recorded'], unmatched: ['draft', 'Choose lot'] };
+
+function BankImportModal({ onClose }) {
+  const { oc, run } = useOc();
+  const [rows, setRows] = useState(null);
+  const [info, setInfo] = useState('');
+  const read = async (file) => {
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { setInfo('That file is too large — export a shorter date range.'); return; }
+    const parsed = readBankCsv(await file.text());
+    if (parsed.error) { setInfo(parsed.error); setRows(null); return; }
+    const deposits = parsed.rows.filter((r) => r.amountCents > 0);
+    const matches = matchDeposits(oc, deposits);
+    setInfo(`${parsed.rows.length} transactions read, ${deposits.length} deposits${parsed.skipped ? `, ${parsed.skipped} lines skipped` : ''}. Withdrawals are ignored — record expenses in Money.`);
+    setRows(matches.map((m, i) => ({ key: i, ...m, include: m.status === 'matched' || m.status === 'partial', lotId: m.lotId || '' })));
+  };
+  const set = (key, patch) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const chosen = (rows || []).filter((r) => r.include && r.lotId);
+  const plan = allocateDeposits(oc, chosen.map((r) => ({ lotId: r.lotId, amountCents: r.row.amountCents, date: r.row.date, ref: r.row.description.slice(0, 80) })));
+  const submit = async () => {
+    if (!plan.entries.length) throw new Error('Tick at least one deposit with a lot.');
+    await run('recordPayments', { entries: plan.entries });
+  };
+  return (
+    <FormModal wide title="Import bank statement" submitLabel={`Record ${chosen.length} payment${chosen.length === 1 ? '' : 's'}`} onClose={onClose} onSubmit={submit}>
+      <div className="field-wide">
+        <p className="muted small">Export the OC account’s transactions as <strong>CSV</strong> from internet banking and choose the file. Deposits are matched by the lot reference on fee notices (e.g. <code>LOT2</code>) or by amount. Nothing is saved until you confirm.</p>
+        <input type="file" accept=".csv,text/csv" aria-label="Bank statement CSV" onChange={(e) => read(e.target.files[0])} />
+        {info && <p className="small" role="status">{info}</p>}
+      </div>
+      {rows && rows.length === 0 && <p className="field-wide">No deposits in this file.</p>}
+      {rows && rows.length > 0 && <div className="field-wide table-wrap">
+        <table className="tbl">
+          <thead><tr><th>Use</th><th>Date</th><th>Description</th><th className="n">Amount</th><th>Lot</th><th>Match</th></tr></thead>
+          <tbody>{rows.map((r) => {
+            const [tone, text] = MATCH_LABEL[r.status];
+            return (
+              <tr key={r.key}>
+                <td><input type="checkbox" aria-label={`Record deposit of ${fmtMoney(r.row.amountCents)} on ${r.row.date}`} checked={r.include} disabled={!r.lotId} onChange={(e) => set(r.key, { include: e.target.checked })} /></td>
+                <td><D d={r.row.date} /></td>
+                <td className="small">{r.row.description}</td>
+                <td className="n"><Money cents={r.row.amountCents} /></td>
+                <td><select className="inp inp-sm" aria-label="Lot" value={r.lotId} onChange={(e) => set(r.key, { lotId: e.target.value, include: Boolean(e.target.value) })}>
+                  <option value="">— not a fee —</option>{oc.lots.map((l) => <option key={l.id} value={l.id}>{lotLabel(oc, l.id)}</option>)}
+                </select></td>
+                <td><Badge status={tone}>{text}</Badge><div className="muted small">{r.why}</div></td>
+              </tr>
+            );
+          })}</tbody>
+        </table>
+        {plan.leftovers.length > 0 && <p className="small red">Some deposits are more than the lot owes; only what is owing is recorded. Record the extra as a credit by hand (Money → cash book) or ask the owner.</p>}
+        <p className="small">To record: <strong>{fmtMoney(sum(plan.entries, (e) => Math.round(Number(e.amount) * 100)))}</strong> across {plan.entries.length} fee instalment{plan.entries.length === 1 ? '' : 's'}.</p>
+      </div>}
+    </FormModal>
+  );
+}
 
 // ============================================================ Levies
 export function LeviesPage() {
@@ -36,6 +94,7 @@ function AdminLevies() {
       <PageHeader title="Levies & arrears" sub={<>Fees are shared by lot liability <Ref>s 28</Ref>. Fee notice → 28 days <Ref>s 31</Ref> → final notice <Ref>s 32</Ref> → VCAT <Ref>s 163</Ref>.</>}
         actions={isAdmin(role) && <>
           {budget?.status === 'approved' && !raised && <Button kind="primary" onClick={() => setModal({ type: 'raise' })}>Raise FY {fy.label} fees</Button>}
+          {live.length > 0 && <Button onClick={() => setModal({ type: 'bank' })}>Import bank statement</Button>}
           <Button onClick={() => setModal({ type: 'special' })}>Special levy</Button>
         </>} />
 
@@ -84,6 +143,7 @@ function AdminLevies() {
       {modal?.type === 'pay' && <PaymentModal levy={modal.levy} onClose={() => setModal(null)} />}
       {modal?.type === 'notice' && <NoticeModal levy={modal.levy} kind={modal.kind} onClose={() => setModal(null)} />}
       {modal?.type === 'raise' && <RaiseModal budget={budget} onClose={() => setModal(null)} />}
+      {modal?.type === 'bank' && <BankImportModal onClose={() => setModal(null)} />}
       {modal?.type === 'special' && <SpecialLevyModal onClose={() => setModal(null)} />}
       {modal?.type === 'waiver' && <WaiverModal levy={modal.levy} onClose={() => setModal(null)} />}
       {modal?.type === 'payments' && (

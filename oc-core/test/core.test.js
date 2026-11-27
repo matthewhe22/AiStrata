@@ -586,3 +586,58 @@ test('owners can add photos only to repairs they reported', () => {
   assert.throws(() => t.run('addRepairPhoto', { id, fileId: '../etc' }, owner('u1', t.ids[0])), /Upload/);
   assert.equal(t.get().maintenance[0].photos.length, 1);
 });
+
+// ------------------------------------------------------------ Victorian public holidays
+test('business days skip Victorian public holidays, including additional days', () => {
+  const h = oc.vicPublicHolidays(2026).map((x) => x.date);
+  for (const d of ['2026-01-01', '2026-01-26', '2026-03-09', '2026-04-03', '2026-04-06', '2026-06-08', '2026-09-25', '2026-11-03', '2026-12-25', '2026-12-28']) assert.ok(h.includes(d), d);
+  assert.ok(oc.vicPublicHolidays(2027).some((x) => x.date === '2027-12-27' && /Christmas/.test(x.name)), 'Christmas on a Saturday → Monday 27th');
+  assert.equal(oc.vicPublicHolidays(2027).find((x) => /Grand Final/.test(x.name)).estimated, true);
+  assert.equal(oc.addBusinessDays('2026-12-22', 5), '2026-12-31'); // skips 25, 28 Dec
+  assert.equal(oc.addBusinessDays('2026-11-02', 1), '2026-11-04'); // Melbourne Cup
+  assert.equal(oc.subBusinessDays('2026-04-07', 1), '2026-04-02'); // Easter
+  assert.equal(oc.isBusinessDay('2026-04-25'), false);
+});
+
+// ------------------------------------------------------------ bank import
+test('bank CSV: reads CBA and headed formats, matches by reference then amount, flags duplicates', () => {
+  const t = threeLotOc();
+  approvedBudget(t);
+  t.run('raiseFees', { budgetId: t.get().budgets[0].id }, admin('2026-06-25'));
+  const o = t.get();
+  const lot = (n) => o.lots.find((l) => l.number === n);
+  const firstDue = (lotId) => o.levies.filter((l) => l.lotId === lotId).sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1))[0].dueDate;
+  const nextAmount = (lotId) => o.levies.filter((l) => l.lotId === lotId && l.dueDate === firstDue(lotId)).reduce((n, l) => n + l.amountCents, 0);
+
+  const cba = `05/08/2026,"+${(nextAmount(lot('1').id) / 100).toFixed(2)}","Transfer from A OWNER LOT1",+12000.00\n06/08/2026,"-55.00","Insurance",+11945.00\n`;
+  const r1 = oc.readBankCsv(cba);
+  assert.equal(r1.rows.length, 2);
+  assert.equal(r1.rows[0].date, '2026-08-05');
+  const m1 = oc.matchDeposits(o, r1.rows);
+  assert.equal(m1.length, 1, 'debits are ignored');
+  assert.equal(m1[0].status, 'matched');
+  assert.equal(m1[0].lotId, lot('1').id);
+  assert.equal(m1[0].allocations.reduce((n, a) => n + a.amountCents, 0), nextAmount(lot('1').id));
+
+  // headed export, credit column, amount-only match; lots 2 and 3 owe the same → ambiguous
+  const same = (nextAmount(lot('2').id) / 100).toFixed(2);
+  const nab = `Date,Amount,Transaction Details,Balance\n07 Aug 2026,${same},DIRECT CREDIT SMITH,1\n08-Aug-26,999.99,UNKNOWN,1\n`;
+  const m2 = oc.matchDeposits(o, oc.readBankCsv(nab).rows);
+  assert.equal(m2[0].status, 'unmatched');
+  assert.match(m2[0].why, /more than one lot/);
+  assert.equal(m2[1].status, 'unmatched');
+
+  const credit = 'Date,Description,Debit,Credit\n2026-08-09,Unit 3 levy,,"1,000,000.00"\n';
+  const m3 = oc.matchDeposits(o, oc.readBankCsv(credit).rows);
+  assert.equal(m3[0].status, 'partial', 'overpayment leaves an unallocated remainder');
+  assert.ok(m3[0].leftoverCents > 0);
+
+  // record the matched one, then the same line is a duplicate
+  t.run('recordPayments', { entries: m1[0].allocations.map((a) => ({ levyId: a.levyId, amount: (a.amountCents / 100).toFixed(2), date: '2026-08-05', ref: 'bank' })) }, admin('2026-08-10'));
+  assert.equal(oc.matchDeposits(t.get(), r1.rows)[0].status, 'duplicate');
+  // all or nothing
+  const before = t.get().version;
+  assert.throws(() => t.run('recordPayments', { entries: [{ levyId: m3[0].allocations[0].levyId, amount: '1.00', date: '2026-08-09' }, { levyId: 'nope', amount: '1', date: '2026-08-09' }] }, admin('2026-08-10')), /Line 2/);
+  assert.equal(t.get().version, before);
+  assert.ok(oc.readBankCsv('hello,world\n').error);
+});

@@ -345,6 +345,23 @@ const handlers = {
     return { summary: `Recorded payment of ${fmtMoney(amountCents)} from ${lotLabel(oc, levy.lotId)}` };
   },
 
+  /** Bank import: several payments at once, all or nothing. */
+  recordPayments(oc, p, ctx) {
+    const entries = Array.isArray(p.entries) ? p.entries : [];
+    assert(entries.length > 0, 'Nothing to record');
+    assert(entries.length <= 200, 'Record up to 200 payments at a time');
+    let total = 0;
+    for (const [i, e] of entries.entries()) {
+      try {
+        handlers.recordPayment(oc, { levyId: e.levyId, amount: e.amount, date: e.date, ref: e.ref, method: e.method || 'bank transfer' }, ctx);
+      } catch (err) {
+        throw new OcError(`Line ${i + 1}: ${err.message}`, err.code || 'invalid');
+      }
+      total += toCents(e.amount);
+    }
+    return { summary: `Recorded ${entries.length} payment${entries.length === 1 ? '' : 's'} totalling ${fmtMoney(total)} from the bank statement` };
+  },
+
   recordNotice(oc, p, ctx) {
     const type = p.type;
     assert(['fee', 'reminder', 'final'].includes(type), 'Unknown notice type');

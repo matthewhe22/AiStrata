@@ -6,6 +6,7 @@ export * from './levies.js';
 export * from './voting.js';
 export * from './compliance.js';
 export * from './finance.js';
+export * from './bank.js';
 export * from './commands.js';
 export * from './invariants.js';
 export * as docs from './documents.js';
