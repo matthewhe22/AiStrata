@@ -392,18 +392,83 @@ export function buildObligations(oc, today = todayIso()) {
       });
     }
   }
-  for (const d of oc.disputes.filter((x) => x.stage !== 'resolved' && x.stage !== 'withdrawn')) {
-    const last = d.events[d.events.length - 1];
+  const DISPUTE_NEXT = {
+    complaint: ['Hold the grievance meeting', 'Under the dispute process in the rules (model rule 6) the parties meet to try to resolve it.'],
+    meeting: ['Decide whether to act (s 153)', 'The OC decides: take action, apply to VCAT, or take no action. Enforcement only if the grievance process did not resolve it.'],
+    decision: ['Give the notice that follows the decision', 'No action → notice with reasons to the complainant (s 154). Act → notice to rectify (s 155).'],
+    no_action: ['Close the matter', 'The s 154 notice has been given.'],
+    notice_to_rectify: ['Check whether the breach was rectified', 'If not rectified within 28 days, the OC may give a final notice (s 157).'],
+    final_notice: ['Decide after the final notice period', 'Apply to VCAT or take no further action, and notify both parties (s 157(2)–(3)).'],
+    final_decision: ['Notify the parties of the decision (s 157(3))', 'Tell the person in breach and the complainant what the OC decided.'],
+  };
+  for (const d of oc.disputes.filter((x) => !['resolved', 'withdrawn', 'vcat', 'cav'].includes(x.stage))) {
+    const [title, why] = DISPUTE_NEXT[d.stage] || ['Next step', ''];
     push({
       key: `dispute-${d.id}-${d.stage}`,
-      title: `Dispute: ${d.subject}`,
+      title: `Dispute “${d.subject}”: ${title}`,
       category: 'Disputes',
-      ref: cite('s152', 's155', 's159'),
-      why: 'The grievance procedure in the rules must be followed (model rule 6: the parties meet within 14 working days). Disputes are reported to the next AGM.',
-      how: `Current stage: ${d.stage.replace(/_/g, ' ')}. ${last?.note || ''}`,
+      ref: cite('s152', 's153', 's155', 's159'),
+      why: `${why} Disputes are reported to the next AGM (s 159).`,
+      how: 'Disputes → open the matter → Next step.',
       due: d.nextStepDue || null,
+      required: tier !== 5,
       route: 'disputes',
     });
+  }
+
+  // ---------------------------------------------------------------- rules (s 138, s 142)
+  for (const r of oc.rulesChanges || []) {
+    if (r.status === 'passed') {
+      push({
+        key: `rules-lodge-${r.id}`,
+        title: `Lodge the new rules “${r.title}” with Land Use Victoria`,
+        category: 'Records',
+        ref: cite('s142'),
+        why: 'Rules made or amended by special resolution only take effect once the Registrar records them. Lodge a copy of the consolidated rules certified by the secretary.',
+        how: 'Rules → Certified copy → lodge it with Land Use Victoria (application to record OC rules) → record the lodgement date.',
+        due: addDays(r.passedAt || today, 28),
+        route: 'rules',
+      });
+    } else if (r.status === 'lodged') {
+      push({
+        key: `rules-record-${r.id}`,
+        title: `Waiting for Land Use Victoria to record “${r.title}”`,
+        category: 'Records',
+        ref: cite('s142'),
+        why: 'The change is not in force until it is recorded. Keep applying the current rules until then.',
+        how: 'When you receive confirmation, record the date in Rules.',
+        required: false,
+        route: 'rules',
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- essential safety measures (Building Regulations 2018 Pt 15)
+  const esm = esmStatus(oc, today);
+  if (esm.applies) {
+    push({
+      key: `aesmr-${esm.nextAnniversary}`,
+      title: `Annual essential safety measures report due by ${esm.nextAnniversary}`,
+      category: 'Safety',
+      ref: 'Building Regulations 2018 (Vic) Pt 15',
+      why: 'The building owner (the OC, for common property) must maintain essential safety measures and prepare an annual essential safety measures report in the approved form before the anniversary date, and produce records within 24 hours of a request.',
+      how: esm.lastReport ? `Last report ${esm.lastReport}.` : 'Ask your fire-safety contractor to prepare the report, then record it in Safety.',
+      due: esm.nextAnniversary,
+      done: esm.reportDoneForCycle,
+      route: 'safety',
+    });
+    for (const it of esm.overdueItems) {
+      push({
+        key: `esm-${it.id}-${it.due}`,
+        title: `Service ${it.name}`,
+        category: 'Safety',
+        ref: 'Building Regulations 2018 (Vic) Pt 15',
+        why: `Due every ${it.frequencyMonths} month(s)${it.standard ? ` (${it.standard})` : ''}.`,
+        how: it.last ? `Last serviced ${it.last}.` : 'No service recorded yet.',
+        due: it.due,
+        route: 'safety',
+      });
+    }
   }
 
   // ---------------------------------------------------------------- optional & information
@@ -523,7 +588,7 @@ export function setupSteps(oc, today = todayIso()) {
     { key: 'invite', title: 'Invite the other owners to the portal', why: 'Owners can then see records, vote in ballots and report repairs.', route: 'settings', done: oc.members.length >= Math.min(2, oc.lots.length) },
     { key: 'consent', title: 'Ask owners if they agree to receive notices by email', why: 'Notices can be emailed only to owners who agree; others get them by post.', route: 'register',
       done: oc.lots.every((l) => (l.owners || []).some((o) => o.emailNotices || o.hasEmail === false) || l.noticeDelivery === 'agent') },
-    { key: 'insurance', title: t5 || (!ins.building && !ins.publicLiability) ? 'Note how shared structures are insured' : 'Record the OC’s insurance policy', why: t5 ? 'Two-lot OCs are exempt from compulsory OC insurance, but shared structures should still be insured.' : 'Building and public liability cover are compulsory (s 59, s 60).', route: 'insurance',
+    { key: 'insurance', title: t5 || (!ins.building && !ins.publicLiability) ? 'Note how shared structures are insured' : 'Record the OC’s insurance policy', why: t5 ? 'Two-lot OCs are exempt from compulsory OC insurance, but shared structures should still be insured.' : 'Building and public liability cover are compulsory (s 59, s 60).', route: 'safety',
       done: oc.insurance.length > 0 || (!ins.building && !ins.publicLiability && Boolean(oc.completions?.['setup-insurance'])) },
     { key: 'opening', title: 'Enter the bank balance you are starting with', why: 'So the cash book and financial statements match the bank.', route: 'money', done: Boolean(oc.settings.openingBalance?.date) || oc.transactions.length > 0 },
     { key: 'budget', title: `Prepare the FY ${fy.label} budget`, why: 'Fees are set from an approved budget (s 23).', route: 'money', done: Boolean(b) },
@@ -539,4 +604,31 @@ export function reminderItems(oc, today = todayIso()) {
   return buildObligations(oc, today)
     .filter((o) => o.status === 'overdue' || o.status === 'option' || (o.status === 'due_soon' && o.due && daysBetween(today, o.due) <= 7))
     .map((o) => ({ key: o.key, title: o.title, due: o.due, status: o.status, ref: o.ref }));
+}
+
+/** Essential safety measures: applies to buildings other than houses (class 1a) and outbuildings (class 10). */
+export function esmStatus(oc, today = todayIso()) {
+  const e = oc.esm || {};
+  const applies = Boolean(e.buildingClass) && !['1a', '10'].includes(e.buildingClass);
+  if (!applies || !e.anniversary) return { applies, items: [], overdueItems: [] };
+  const [mm, dd] = e.anniversary.split('-');
+  let next = `${today.slice(0, 4)}-${mm}-${dd}`;
+  if (next < today) next = `${Number(today.slice(0, 4)) + 1}-${mm}-${dd}`;
+  // The report covers the 12 months to the anniversary, so it is prepared in the months just before it.
+  const cycleStart = addMonths(next, -3);
+  const reports = [...(e.reports || [])].sort((a, b) => (a.at < b.at ? 1 : -1));
+  const lastReport = reports[0]?.at || '';
+  const items = (e.items || []).map((it) => {
+    const last = [...(it.services || [])].sort((a, b) => (a.at < b.at ? 1 : -1))[0]?.at || '';
+    const due = last ? addMonths(last, it.frequencyMonths) : today;
+    return { ...it, last, due };
+  });
+  return {
+    applies,
+    nextAnniversary: next,
+    lastReport,
+    reportDoneForCycle: Boolean(lastReport && lastReport >= cycleStart),
+    items,
+    overdueItems: items.filter((it) => it.due <= addDays(today, 30)),
+  };
 }

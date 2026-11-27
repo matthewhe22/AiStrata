@@ -10,11 +10,13 @@
 // access by itself (sign-up does not verify email ownership): a person joins
 // an OC only by accepting a single-use invite link issued by an administrator.
 //
-// KV is eventually consistent and has no compare-and-set. Writes check the
-// version the client last saw (required) and the version stored immediately
-// before writing; this narrows but cannot close the race between two writers
-// in different locations. See docs/SELF_MANAGED_OC_PORTAL.md — moving each OC
-// behind a Durable Object is the planned fix.
+// Two storage modes:
+//  * KV only (default). KV is eventually consistent and has no compare-and-set:
+//    writes check the version the client last saw and the version stored just
+//    before writing, which narrows but cannot close the race between two writers.
+//  * Durable Object (when the OC_DO binding exists — worker-oc-store/). Each OC
+//    lives in its own Durable Object and every save is an atomic
+//    compare-and-set on the version. KV keeps a mirror for listing and backup.
 
 import { timingSafeEqual } from 'node:crypto';
 import { requireUser, json } from './auth.js';
@@ -30,16 +32,55 @@ function kv(env) {
   return env.SF_KV;
 }
 
+const validId = (id) => typeof id === 'string' && /^[\w-]{3,64}$/.test(id);
+const stub = (env, id) => env.OC_DO.get(env.OC_DO.idFromName(id));
+
 export const getOc = async (env, id) => {
-  if (typeof id !== 'string' || !/^[\w-]{3,64}$/.test(id)) return null;
-  const oc = await kv(env).get(K_OC + id, 'json');
+  if (!validId(id)) return null;
+  let oc = null;
+  if (env?.OC_DO) {
+    const res = await stub(env, id).fetch('https://oc/doc');
+    if (!res.ok) throw new Error(`OC store read failed (${res.status})`);
+    oc = await res.json();
+  }
+  // Not yet in the Durable Object (or no DO): read the KV copy.
+  if (!oc) oc = await kv(env).get(K_OC + id, 'json');
   return oc ? normalizeOc(oc) : null;
 };
 
-export async function putOc(env, oc) {
+function serialise(oc) {
   const body = JSON.stringify(oc);
   if (body.length > MAX_DOC_BYTES) throw new OcError('This owners corporation has too much data to save. Remove old documents or contact support.', 'too_large', 413);
+  return body;
+}
+
+/** Unconditional write (new OCs only). */
+export async function putOc(env, oc) {
+  const body = serialise(oc);
+  if (env?.OC_DO) {
+    const res = await stub(env, oc.id).fetch('https://oc/cas', { method: 'POST', body: JSON.stringify({ expected: null, doc: body }) });
+    if (!res.ok) throw new Error(`OC store write failed (${res.status})`);
+  }
   await kv(env).put(K_OC + oc.id, body);
+}
+
+/**
+ * Save `next` only if the stored document is still at `expectedVersion`.
+ * Returns true when saved, false on a conflict (someone else saved first).
+ */
+export async function saveOcIfUnchanged(env, next, expectedVersion) {
+  const body = serialise(next);
+  if (env?.OC_DO) {
+    const res = await stub(env, next.id).fetch('https://oc/cas', { method: 'POST', body: JSON.stringify({ expected: expectedVersion, doc: body }) });
+    if (res.status === 409) return false;
+    if (!res.ok) throw new Error(`OC store write failed (${res.status})`);
+    try { await kv(env).put(K_OC + next.id, body); } catch (err) { console.error('KV mirror write failed', err); }
+    return true;
+  }
+  const latest = await getOc(env, next.id);
+  if (!latest || latest.version !== expectedVersion) return false;
+  await kv(env).put(K_OC + next.id, body);
+  return true;
 }
 
 async function getList(env, key) {
@@ -151,6 +192,8 @@ export function viewFor(oc, member) {
     maintenance: oc.maintenance.map((w) => { const { reportedBy, ...rest } = w; return { ...rest, mine: reportedBy === member.userId }; }),
     contracts: oc.contracts,
     ordersNotices: oc.ordersNotices,
+    rulesChanges: oc.rulesChanges || [],
+    esm: oc.esm,
     disputes: oc.disputes.filter((d) => own(d.raisedByLotId) || own(d.againstLotId)).map((d) => { const { raisedBy, ...rest } = d; return rest; }),
     certificates: oc.certificates.map((c) => (own(c.lotId) ? { ...c } : pick(c, ['id', 'lotId', 'requestedAt', 'turnaround', 'additional', 'feeCents', 'feePaidAt', 'issuedAt']))),
     documents: oc.documents.map((d) => { const { uploadedBy, ...rest } = d; return rest; }),
@@ -211,7 +254,9 @@ export async function joinOc(env, user, ocId, token) {
   oc.version += 1;
   oc.updatedAt = new Date().toISOString();
   oc.audit.push({ at: oc.updatedAt, by: user.id, type: 'joined', summary: `${m.role === 'admin' ? 'An administrator' : 'An owner'} joined the portal${m.lotId ? ` (${lotLabel(oc, m.lotId)})` : ''}` });
-  await putOc(env, oc);
+  if (!(await saveOcIfUnchanged(env, oc, oc.version - 1))) {
+    throw new OcError('The OC was being changed at the same moment — please open the invitation link again.', 'conflict', 409);
+  }
   await addToList(env, K_USEROCS + user.id, oc.id);
   return { oc, member: m };
 }
@@ -225,10 +270,9 @@ export async function runAction(env, { user, oc, member }, { type, payload, vers
   const ctx = { actor: { userId: user.id, name: user.fullName }, role: member.role, lotId: member.lotId };
   const { oc: next, result } = applyCommand(oc, { type, payload }, ctx);
 
-  // Re-check the stored version immediately before writing (narrows the race window).
-  const latest = await getOc(env, oc.id);
-  if (!latest || latest.version !== oc.version) return { conflict: true, oc: latest || oc };
-  await putOc(env, next);
+  if (!(await saveOcIfUnchanged(env, next, oc.version))) {
+    return { conflict: true, oc: (await getOc(env, oc.id)) || oc };
+  }
 
   if (result.removed?.userId) await removeFromList(env, K_USEROCS + result.removed.userId, oc.id);
   if (result.fileId) await kv(env).delete(`${K_FILE}${oc.id}:${result.fileId}`);

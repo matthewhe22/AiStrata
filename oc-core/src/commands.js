@@ -18,13 +18,13 @@ import { planLevyRun, materialiseLevyRun, outstandingCents, levyStatus, inArrear
 import { tally, quorum, inForce, satisfiesType, inArrearsForVote } from './voting.js';
 
 // Commands any member (lot owner) may run — always as their own lot. Everything else needs 'admin'.
-const OWNER_COMMANDS = new Set(['castVote', 'reportMaintenance', 'raiseDispute']);
+const OWNER_COMMANDS = new Set(['castVote', 'reportMaintenance', 'raiseDispute', 'addRepairPhoto']);
 
 // Size limits keep one member from growing the OC document without bound.
 export const LIMITS = {
   lots: 120, members: 200, budgets: 50, levies: 6000, transactions: 8000, meetings: 300, motions: 1000, proxies: 500,
   insurance: 300, valuations: 100, maintenance: 1500, contracts: 300, ordersNotices: 300, disputes: 500,
-  certificates: 1000, documents: 3000, tasks: 500, emailLog: 600,
+  certificates: 1000, documents: 3000, tasks: 500, emailLog: 600, rulesChanges: 100,
 };
 
 export const MOTION_CATEGORIES = ['budget', 'expenditure', 'levy', 'interest', 'officers', 'rules', 'insurance', 'legal', 'general'];
@@ -776,9 +776,11 @@ const handlers = {
     const d = {
       id: newId('dsp'), subject: str(p.subject, 160), description: str(p.description, 3000),
       raisedByLotId: actingLot(oc, ctx, p.raisedByLotId), againstLotId: p.againstLotId ? find(oc.lots, p.againstLotId, 'Lot').id : null,
+      // Who allegedly breached: the lot owner, or an occupier (tenant) — a notice to an occupier is copied to the owner (s 155(4)).
+      respondent: p.againstLotId ? { kind: p.respondentKind === 'occupier' ? 'occupier' : 'owner', name: str(p.respondentName, 120) } : null,
       kind: ['rules', 'fees', 'common_property', 'other'].includes(p.kind) ? p.kind : 'rules',
       stage: 'complaint', raisedAt: ctx.today, nextStepDue: addDays(ctx.today, 14), raisedBy: ctx.actor?.userId || '',
-      events: [{ at: ctx.today, stage: 'complaint', note: 'Complaint lodged with the OC' }],
+      events: [{ at: ctx.today, stage: 'complaint', note: 'Complaint lodged with the OC (s 152)' }],
     };
     assert(d.subject, 'Subject is required');
     if (ctx.role !== 'admin') {
@@ -788,29 +790,182 @@ const handlers = {
     return { summary: 'A complaint was lodged', id: d.id, private: true };
   },
 
+  /**
+   * Part 10 steps, in the order the Act allows:
+   *   complaint → meeting (grievance procedure, model rule 6)
+   *   → decision (s 153: act | vcat | no_action — act/vcat only after the grievance
+   *      procedure failed to resolve it and on reasonable grounds)
+   *   → no_action: notice with reasons to the complainant (s 154)
+   *   → notice_to_rectify (s 155: specify the breach, 28 days, copy to owner if occupier)
+   *   → final_notice (s 157(1): after the 28 days, another 28 days)
+   *   → final_decision (s 157(2)-(3): apply to VCAT or no further action; notify both)
+   *   → vcat | cav | resolved | withdrawn
+   */
   advanceDispute(oc, p, ctx) {
     const d = find(oc.disputes, p.id, 'Dispute');
-    const stages = {
-      meeting: 14, // model rule 6: the parties meet within 14 working days
-      decision: 14, // s 153: the OC decides whether to act
-      no_action: null, // s 154 notice of decision not to take action
-      notice_to_rectify: 28, // s 155: at least 28 days to rectify
-      final_notice: 28, // s 157
-      cav: 30,
-      vcat: 60,
-      resolved: null,
-      withdrawn: null,
-    };
-    assert(Object.hasOwn(stages, p.stage), 'Unknown stage');
-    if (['notice_to_rectify', 'final_notice', 'vcat'].includes(p.stage)) {
-      assert(d.events.some((e) => e.stage === 'meeting'), 'Complete the grievance procedure (the parties meet) before taking enforcement action (s 153(3))');
+    const t5 = tierOf(oc) === 5;
+    const has = (stage) => d.events.some((e) => e.stage === stage);
+    const note = str(p.note, 2000);
+    const at = ctx.today;
+    const stages = ['meeting', 'decision', 'no_action', 'notice_to_rectify', 'final_notice', 'final_decision', 'cav', 'vcat', 'resolved', 'withdrawn'];
+    assert(stages.includes(p.stage), 'Unknown stage');
+    assert(!['resolved', 'withdrawn'].includes(d.stage), 'This matter is closed');
+    let nextStepDue = null;
+    const event = { at, stage: p.stage, note };
+
+    if (p.stage === 'meeting') {
+      event.outcome = p.outcome === 'resolved' ? 'resolved' : 'not_resolved';
+      nextStepDue = addDays(at, 14);
     }
-    if (p.stage === 'final_notice') assert(d.events.some((e) => e.stage === 'notice_to_rectify'), 'A final notice follows an unrectified notice to rectify (s 157)');
+    if (p.stage === 'decision') {
+      assert(['act', 'vcat', 'no_action'].includes(p.decision), 'Choose the decision: take action, apply to VCAT, or take no action (s 153(2))');
+      event.decision = p.decision;
+      if (p.decision !== 'no_action') {
+        if (!t5) assert(d.events.some((e) => e.stage === 'meeting' && e.outcome === 'not_resolved'), 'First follow the dispute resolution process in the rules and record that it did not resolve the matter (s 153(3))');
+        assert(str(p.grounds), 'Record the reasonable grounds for believing the breach happened (s 153(4))');
+        assert(d.againstLotId, 'Record which lot the alleged breach relates to');
+        event.grounds = str(p.grounds, 2000);
+      }
+      if (p.resolutionId) event.resolutionId = find(oc.motions, p.resolutionId, 'Resolution').id;
+      nextStepDue = p.decision === 'no_action' ? addDays(at, 7) : addDays(at, 7);
+    }
+    if (p.stage === 'no_action') {
+      assert(d.events.some((e) => e.stage === 'decision' && e.decision === 'no_action') || d.events.some((e) => e.stage === 'final_decision' && e.decision === 'no_further_action'), 'Record the decision not to act first');
+      assert(note, 'The notice must set out the reasons for the decision (s 154(2))');
+      event.reasons = note;
+    }
+    if (p.stage === 'notice_to_rectify') {
+      assert(d.events.some((e) => e.stage === 'decision' && e.decision === 'act'), 'The OC must first decide to take action (s 153(2)(a))');
+      const breach = str(p.breach, 2000);
+      assert(breach, 'Specify the alleged breach (s 155(2))');
+      event.breach = breach;
+      event.rectifyBy = addDays(at, 28);
+      event.copyToOwner = d.respondent?.kind === 'occupier';
+      nextStepDue = event.rectifyBy;
+    }
+    if (p.stage === 'final_notice') {
+      const ntr = [...d.events].reverse().find((e) => e.stage === 'notice_to_rectify');
+      assert(ntr, 'A final notice follows a notice to rectify (s 155, s 157)');
+      assert(at > ntr.rectifyBy, `The 28 days to rectify run until ${ntr.rectifyBy}; a final notice can be given after that`);
+      event.breach = ntr.breach;
+      event.rectifyBy = addDays(at, 28);
+      nextStepDue = event.rectifyBy;
+    }
+    if (p.stage === 'final_decision') {
+      const fn = [...d.events].reverse().find((e) => e.stage === 'final_notice');
+      assert(fn, 'Give a final notice first (s 157(1))');
+      assert(at > fn.rectifyBy, `Wait until the final notice period ends (${fn.rectifyBy})`);
+      assert(['vcat', 'no_further_action'].includes(p.decision), 'Decide to apply to VCAT or take no further action (s 157(2))');
+      event.decision = p.decision;
+      event.notify = ['respondent', d.raisedByLotId ? 'complainant' : null].filter(Boolean); // s 157(3)
+      nextStepDue = addDays(at, 7);
+    }
+    if (p.stage === 'vcat') {
+      assert(t5 || d.events.some((e) => (e.stage === 'decision' && e.decision === 'vcat') || (e.stage === 'final_decision' && e.decision === 'vcat')), 'Record the OC’s decision to apply to VCAT first (s 153(2)(b) or s 157(2)(a))');
+      if (p.resolutionId) event.resolutionId = find(oc.motions, p.resolutionId, 'Resolution').id;
+      nextStepDue = addDays(at, 60);
+    }
+    if (p.stage === 'cav') nextStepDue = addDays(at, 30);
+
     d.stage = p.stage;
-    d.nextStepDue = stages[p.stage] ? addDays(ctx.today, stages[p.stage]) : null;
-    d.events.push({ at: ctx.today, stage: p.stage, note: str(p.note, 1000) });
+    d.nextStepDue = nextStepDue;
+    d.events.push(event);
     d.events = d.events.slice(-100);
     return { summary: `A complaint moved to: ${p.stage.replace(/_/g, ' ')}`, private: true };
+  },
+
+  // ------------------------------------------------------------ rules (s 138–143)
+  proposeRules(oc, p, ctx) {
+    const r = {
+      id: newId('rul'), title: str(p.title, 160), change: str(p.change, 10000), consolidated: str(p.consolidated, 60000),
+      status: 'proposed', proposedAt: ctx.today, resolutionId: null, lodgedAt: '', recordedAt: '', effectiveFrom: '',
+    };
+    assert(r.title && r.change, 'Describe the new or amended rules');
+    assert(r.consolidated, 'Paste the full consolidated rules as they will read after the change (s 142(2))');
+    oc.rulesChanges.push(r);
+    return { summary: `Proposed rules change: ${r.title}`, id: r.id };
+  },
+
+  /** s 138: rules are made, amended or revoked by special resolution. */
+  passRules(oc, p, ctx) {
+    const r = find(oc.rulesChanges, p.id, 'Rules change');
+    assert(r.status === 'proposed', 'Already linked to a resolution');
+    const m = requireResolution(oc, p.resolutionId, { purposes: ['rules'], type: 'special', today: ctx.today, what: 'Making or changing rules (s 138)' });
+    markUsed(m, `rules: ${r.title}`, r.id);
+    r.resolutionId = m.id;
+    r.passedAt = m.decidedAt || ctx.today;
+    r.status = 'passed';
+    return { summary: `Rules change “${r.title}” approved by special resolution` };
+  },
+
+  /** s 142(1)-(2): lodge a secretary-certified (consolidated) copy with the Registrar. */
+  lodgeRules(oc, p, ctx) {
+    const r = find(oc.rulesChanges, p.id, 'Rules change');
+    assert(r.status === 'passed', 'Only rules passed by special resolution can be lodged');
+    r.lodgedAt = optDate(p.date, 'Lodgement date') || ctx.today;
+    r.lodgementRef = str(p.ref, 80);
+    r.status = 'lodged';
+    return { summary: `Rules “${r.title}” lodged with Land Use Victoria` };
+  },
+
+  /** s 142(4)-(5): rules take effect when recorded by the Registrar (or a later stated date). */
+  recordRulesRecorded(oc, p, ctx) {
+    const r = find(oc.rulesChanges, p.id, 'Rules change');
+    assert(r.status === 'lodged', 'Lodge the rules first');
+    r.recordedAt = date(p.date || ctx.today, 'Recorded date');
+    assert(r.recordedAt >= r.lodgedAt, 'The rules cannot be recorded before they were lodged');
+    r.effectiveFrom = p.effectiveFrom ? date(p.effectiveFrom, 'Effective date') : r.recordedAt;
+    assert(r.effectiveFrom >= r.recordedAt, 'Rules take effect on or after the day they are recorded (s 142(4))');
+    r.status = 'recorded';
+    oc.profile.rules = 'registered';
+    oc.profile.rulesRecordedDate = r.recordedAt;
+    return { summary: `Rules “${r.title}” recorded — in effect from ${r.effectiveFrom}` };
+  },
+
+  // ------------------------------------------------------------ essential safety measures (Building Regulations 2018 Pt 15)
+  setEsm(oc, p) {
+    const cls = str(p.buildingClass, 4);
+    assert(['1a', '1b', '2', '3', '5', '6', '7', '8', '9', '10'].includes(cls), 'Choose the building class from the occupancy permit');
+    oc.esm = {
+      ...oc.esm,
+      buildingClass: cls,
+      builtBefore1994: Boolean(p.builtBefore1994),
+      anniversary: p.builtBefore1994 ? '06-13' : (/^\d{2}-\d{2}$/.test(p.anniversary || '') ? p.anniversary : ''),
+    };
+    assert(!['1b', '2', '3', '5', '6', '7', '8', '9'].includes(cls) || oc.esm.anniversary, 'Enter the anniversary date from the occupancy permit or maintenance determination');
+    return { summary: `Building class ${cls} recorded` };
+  },
+
+  upsertEsmItem(oc, p) {
+    const data = { name: str(p.name, 120), frequencyMonths: Math.max(1, Math.min(60, Number(p.frequencyMonths) || 12)), standard: str(p.standard, 80), contractor: str(p.contractor, 120) };
+    assert(data.name, 'Name the safety measure (e.g. emergency lighting)');
+    if (p.id) { Object.assign(find(oc.esm.items, p.id, 'Safety measure'), data); return { summary: `Updated ${data.name}` }; }
+    oc.esm.items.push({ id: newId('esm'), ...data, services: [] });
+    assert(oc.esm.items.length <= 60, 'Too many safety measures');
+    return { summary: `Added safety measure: ${data.name}` };
+  },
+
+  recordEsmService(oc, p, ctx) {
+    const it = find(oc.esm.items, p.itemId, 'Safety measure');
+    const svc = { at: date(p.date || ctx.today, 'Service date'), contractor: str(p.contractor, 120) || it.contractor, result: p.result === 'defect' ? 'defect' : 'ok', note: str(p.note, 500) };
+    assert(svc.at <= ctx.today, 'Service date cannot be in the future');
+    it.services = [...it.services, svc].slice(-40);
+    return { summary: `${it.name} serviced ${svc.at}${svc.result === 'defect' ? ' — defect found' : ''}` };
+  },
+
+  recordAesmr(oc, p, ctx) {
+    const at = date(p.date || ctx.today, 'Report date');
+    oc.esm.reports = [...oc.esm.reports, { at, by: str(p.by, 120), documentId: p.documentId || null }].slice(-20);
+    return { summary: `Annual essential safety measures report prepared ${at}` };
+  },
+
+  addRepairPhoto(oc, p, ctx) {
+    const w = find(oc.maintenance, p.id, 'Repair');
+    if (ctx.role !== 'admin') assert(w.reportedBy && w.reportedBy === ctx.actor?.userId, 'You can add photos to repairs you reported');
+    assert(typeof p.fileId === 'string' && /^file_\w+$/.test(p.fileId), 'Upload the photo first');
+    w.photos = [...(w.photos || []), { fileId: p.fileId, at: ctx.today, caption: str(p.caption, 120) }];
+    assert(w.photos.length <= 8, 'Up to 8 photos per repair');
+    return { summary: `Photo added to “${w.title}”` };
   },
 
   // ------------------------------------------------------------ register extras

@@ -6,7 +6,7 @@
 // is nothing to report, nothing is sent ("silence is a state").
 import { timingSafeEqual } from 'node:crypto';
 import { json, usersStore } from '../_lib/auth.js';
-import { getOc, putOc, errorResponse } from '../_lib/oc-store.js';
+import { getOc, saveOcIfUnchanged, errorResponse } from '../_lib/oc-store.js';
 import { sendEmail, emailConfigured, simpleEmail, esc } from '../_lib/email.js';
 import { applyCommand, reminderItems, todayIso, daysBetween, fmtDate } from '../../../../oc-core/src/index.js';
 
@@ -51,7 +51,7 @@ export async function runDigest(env, { today = todayIso(), site = env.SITE_URL |
       const out = await sendEmail(env, { to: emails, subject: `Reminder: ${name} — ${items.length} item${items.length === 1 ? '' : 's'} need attention`, ...mail });
       if (!out.ok) { report.skipped += 1; continue; }
       const next = applyCommand(oc, { type: 'recordDigest', payload: { keys: items.map((i) => i.key) } }, { actor: { userId: 'system' }, role: 'admin', today }).oc;
-      await putOc(env, next);
+      await saveOcIfUnchanged(env, next, oc.version); // a conflict just means the next run reports again
       report.emailed += 1;
     }
     cursor = page.list_complete ? undefined : page.cursor;

@@ -490,3 +490,99 @@ test('offline assistant answers with OC-specific numbers and citations, and refu
   const snap = oc.ocSnapshot(demo, TODAY);
   assert.doesNotMatch(JSON.stringify(snap), /@example\.com|063-000/); // no emails or bank details sent to the model
 });
+
+// ------------------------------------------------------------ Part 10 disputes
+test('Part 10: grievance first, reasons for no action, 28-day notices, final decision', () => {
+  const t = threeLotOc();
+  const [l1, l2] = t.ids;
+  const id = t.run('raiseDispute', { subject: 'Dog barking', raisedByLotId: l1, againstLotId: l2, respondentKind: 'occupier', respondentName: 'T. Tenant' }, admin('2026-01-05')).id;
+  // cannot act before the grievance meeting fails
+  assert.throws(() => t.run('advanceDispute', { id, stage: 'decision', decision: 'act', grounds: 'Recorded noise' }, admin('2026-01-06')), /s 153\(3\)/);
+  t.run('advanceDispute', { id, stage: 'meeting', outcome: 'not_resolved' }, admin('2026-01-10'));
+  assert.throws(() => t.run('advanceDispute', { id, stage: 'decision', decision: 'act' }, admin('2026-01-11')), /reasonable grounds/);
+  t.run('advanceDispute', { id, stage: 'decision', decision: 'act', grounds: 'Three logged complaints' }, admin('2026-01-11'));
+  assert.throws(() => t.run('advanceDispute', { id, stage: 'notice_to_rectify' }, admin('2026-01-12')), /s 155\(2\)/);
+  t.run('advanceDispute', { id, stage: 'notice_to_rectify', breach: 'Model rule 1.1 — noise' }, admin('2026-01-12'));
+  let d = t.get().disputes.find((x) => x.id === id);
+  const ntr = d.events.at(-1);
+  assert.equal(ntr.rectifyBy, '2026-02-09');
+  assert.equal(ntr.copyToOwner, true);
+  assert.throws(() => t.run('advanceDispute', { id, stage: 'final_notice' }, admin('2026-02-09')), /28 days/);
+  t.run('advanceDispute', { id, stage: 'final_notice' }, admin('2026-02-10'));
+  assert.throws(() => t.run('advanceDispute', { id, stage: 'final_decision', decision: 'vcat' }, admin('2026-03-01')), /final notice period/);
+  t.run('advanceDispute', { id, stage: 'final_decision', decision: 'vcat' }, admin('2026-03-11'));
+  d = t.get().disputes.find((x) => x.id === id);
+  assert.deepEqual(d.events.at(-1).notify, ['respondent', 'complainant']);
+  t.run('advanceDispute', { id, stage: 'vcat' }, admin('2026-03-12'));
+
+  const notice = oc.docs.disputeNotice(t.get(), id, 'notice_to_rectify', { date: '2026-01-12' });
+  assert.match(notice, /Notice to Rectify/);
+  assert.match(notice, /T\. Tenant/);
+  assert.match(notice, /s 155\(4\)/);
+  assert.match(oc.docs.disputeNotice(t.get(), id, 'final_notice'), /may decide to apply to VCAT/);
+
+  // no-action path needs reasons (s 154)
+  const id2 = t.run('raiseDispute', { subject: 'Bins', raisedByLotId: l1 }, admin('2026-04-01')).id;
+  t.run('advanceDispute', { id: id2, stage: 'decision', decision: 'no_action' }, admin('2026-04-02'));
+  assert.throws(() => t.run('advanceDispute', { id: id2, stage: 'no_action' }, admin('2026-04-03')), /reasons/);
+  t.run('advanceDispute', { id: id2, stage: 'no_action', note: 'Not a breach of the rules' }, admin('2026-04-03'));
+  assert.match(oc.docs.disputeNotice(t.get(), id2, 'no_action'), /Not a breach of the rules/);
+
+  const obligations = oc.buildObligations(t.get(), '2026-04-03');
+  assert.ok(!obligations.some((o) => o.key.startsWith(`dispute-${id}`)), 'VCAT matters are out of the to-do list');
+});
+
+// ------------------------------------------------------------ rules s 138, s 142
+test('rules change: special resolution, certified consolidated copy, lodged, recorded', () => {
+  const t = threeLotOc();
+  const r = t.run('proposeRules', { title: 'Pets rule', change: 'Add rule 4.1', consolidated: '1. Health and safety\n4.1 Pets allowed with consent' }, admin('2026-05-01')).id;
+  const ordinary = passMotion(t, { title: 'Pets', category: 'rules', type: 'ordinary', meetingDate: '2026-06-01' });
+  assert.throws(() => t.run('passRules', { id: r, resolutionId: ordinary }, admin('2026-06-02')), /special/i);
+  const special = passMotion(t, { title: 'Pets rule', category: 'rules', type: 'special', meetingDate: '2026-06-20' });
+  t.run('passRules', { id: r, resolutionId: special }, admin('2026-06-21'));
+  let obl = oc.buildObligations(t.get(), '2026-06-22');
+  assert.ok(obl.some((o) => o.key === `rules-lodge-${r}`));
+  const doc = oc.docs.certifiedRulesDoc(t.get(), r);
+  assert.match(doc, /I certify that this is a true copy/);
+  assert.match(doc, /Pets allowed with consent/);
+  assert.throws(() => t.run('recordRulesRecorded', { id: r, date: '2026-07-01' }, admin('2026-07-01')), /Lodge/);
+  t.run('lodgeRules', { id: r, date: '2026-06-25' }, admin('2026-06-25'));
+  t.run('recordRulesRecorded', { id: r, date: '2026-07-20' }, admin('2026-07-21'));
+  assert.equal(t.get().profile.rules, 'registered');
+  obl = oc.buildObligations(t.get(), '2026-07-21');
+  assert.ok(!obl.some((o) => o.key.startsWith('rules-')));
+});
+
+// ------------------------------------------------------------ essential safety measures
+test('ESM: class 2 needs an annual report before the anniversary; houses do not', () => {
+  const t = threeLotOc();
+  assert.throws(() => t.run('setEsm', { buildingClass: '2' }), /anniversary/);
+  t.run('setEsm', { buildingClass: '2', anniversary: '03-15' });
+  const item = t.run('upsertEsmItem', { name: 'Emergency lighting', frequencyMonths: 6 });
+  const itemId = t.get().esm.items[0].id;
+  t.run('recordEsmService', { itemId, date: '2026-01-10' }, admin('2026-01-10'));
+  let s = oc.esmStatus(t.get(), '2026-06-15');
+  assert.equal(s.nextAnniversary, '2027-03-15');
+  assert.ok(s.overdueItems.some((i) => i.due === '2026-07-10'));
+  let obl = oc.buildObligations(t.get(), '2026-06-15');
+  assert.ok(obl.some((o) => o.key === 'aesmr-2027-03-15' && !o.done));
+  t.run('recordAesmr', { date: '2026-05-01', by: 'Fire Co' }, admin('2026-05-01'));
+  s = oc.esmStatus(t.get(), '2026-06-01');
+  assert.ok(!s.reportDoneForCycle, 'a report before the last anniversary does not count for the next one');
+  t.run('recordAesmr', { date: '2027-02-01', by: 'Fire Co' }, admin('2027-02-01'));
+  assert.ok(oc.esmStatus(t.get(), '2027-02-02').reportDoneForCycle);
+  t.run('setEsm', { buildingClass: '1a' });
+  assert.equal(oc.esmStatus(t.get(), '2027-02-02').applies, false);
+  assert.ok(item);
+});
+
+test('owners can add photos only to repairs they reported', () => {
+  const t = threeLotOc();
+  t.get().members.push({ id: 'm1', userId: 'u1', role: 'owner', lotId: t.ids[0] }, { id: 'm2', userId: 'u2', role: 'owner', lotId: t.ids[1] });
+  const owner = (userId, lotId) => ({ actor: { userId }, role: 'owner', lotId, today: TODAY });
+  const id = t.run('reportMaintenance', { title: 'Leaking gutter', description: 'Front' }, owner('u1', t.ids[0])).id;
+  t.run('addRepairPhoto', { id, fileId: 'file_abc', caption: 'Leak' }, owner('u1', t.ids[0]));
+  assert.throws(() => t.run('addRepairPhoto', { id, fileId: 'file_def' }, owner('u2', t.ids[1])), /repairs you reported/);
+  assert.throws(() => t.run('addRepairPhoto', { id, fileId: '../etc' }, owner('u1', t.ids[0])), /Upload/);
+  assert.equal(t.get().maintenance[0].photos.length, 1);
+});

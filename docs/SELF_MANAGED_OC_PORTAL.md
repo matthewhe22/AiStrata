@@ -24,9 +24,11 @@ Live path: `https://strataflow.work/oc/` · demo with no sign-in: `/oc/?demo=1`.
 | **Money** | Cash book (levy receipts post automatically), opening balances, **every expense needs an approval record** (the chairperson alone has no spending authority), duplicate-invoice guard, CSV export, financial statements (income & expenditure per fund, statement of position, budget vs actual), GST summary when registered. | s 27, 33, 34 |
 | **Meetings & votes** | AGM scheduling with the s 71 agenda pre-built; 14-day notice enforced; notice pack (agenda, special-resolution text, proxy form, quorum maths, documents list); attendance and quorum; automatic tallies (ordinary, special, unanimous, interim, interim special); minutes with the s 78(4) notice when there was no quorum. **Ballots** with 14-day notice and quorum-of-returns rule — ideal for 3 lots. Owners vote for their own lot. | s 69–99 |
 | **Insurance** | Building and public liability policies, $20m PL minimum check, renewal reminders, 5-yearly valuations (added to the AGM agenda). Tier 5 exemption explained. | s 59, 60, 65 |
-| **Repairs** | Any owner can report; quotes; approval needs a resolution or recorded authority; history log. | s 46, 52 |
+| **Repairs** | Any owner can report, with up to 8 photos (owners: PNG/JPEG/WebP ≤ 3 MB, on repairs they reported); quotes; approval needs a resolution or recorded authority; history log. | s 46, 52 |
+| **Fire safety** | Essential safety measures register for buildings other than houses/outbuildings (e.g. class 2 apartments): measures with service intervals, service log with defects, annual essential safety measures report due before the anniversary (13 June for pre-1994 buildings), reminders. | Building Regulations 2018 Pt 15 |
+| **Rules** | Propose a change with the full consolidated rules → link the special resolution → secretary-certified copy (s 142) → record lodgement with Land Use Victoria → record when registered (rules take effect from then). Reminders to lodge. | s 138–142 |
 | **OC certificates** | Request register, fee capped at the statutory maximum for the turnaround, 10-business-day deadline from payment, certificate generated from records with the required attachments list; fee posts to the cash book. | s 151 |
-| **Disputes** | Grievance procedure (model rule 6), notice to rectify, final notice, CAV, VCAT — each step dated; reported to the AGM. | s 152–159 |
+| **Disputes** | Part 10 as a checked sequence: complaint → grievance meeting → OC decision (act / VCAT / no action — enforcement only after the grievance process failed and on recorded reasonable grounds) → s 154 notice with reasons, or s 155 notice to rectify (28 days, copy to the owner when the respondent is a tenant) → s 157 final notice after the 28 days → decision notified to both parties → VCAT. Each notice prints with the required content; deadlines appear in the compliance calendar; reported to the AGM. | s 152–159 |
 | **Documents** | Records vault (PDF/images/Office up to 5 MB, or links), 7-year retention warning on delete. | s 144–146 |
 | **Email** | Invitations, fee and final notices, AGM/SGM notice packs, ballots, minutes and s 97 notices can be emailed from the portal. The underlying step is validated first (e.g. no final notice before s 32 allows it), and notices go only to owners who agreed to receive them by email — the portal lists who needs a printed copy. Every email is logged (administrators only). | s 31, 32, 72, 85, 97; Electronic Transactions (Victoria) Act 2000 |
 | **Reminders** | A daily cron Worker asks the portal to email administrators what is overdue or due within 7 days — weekly, or immediately when something new becomes overdue; silent when nothing is due. Can be turned off per OC. | — |
@@ -89,10 +91,22 @@ Design rules taken from the OC System Foundation pack:
 |---|---|
 | `oc:<ocId>` | The OC document (JSON, `version` for optimistic concurrency) |
 | `userocs:<userId>` | OC ids a user belongs to |
-| `ocinvite:<email>` | Pending invitations, claimed at the invitee's next sign-in |
 | `ocfile:<ocId>:<fileId>` | Uploaded file (base64, ≤ 5 MB) |
 
 A 3-lot OC's document is a few hundred KB at most after years of use, well within KV limits.
+
+### Optional: Durable Object storage (atomic saves)
+
+`worker-oc-store/` hosts a Durable Object class `OcDocument` — one object per OC. When the
+Pages project has a Durable Object binding named **`OC_DO`**, every save is an atomic
+compare-and-set on the document version, so two people saving at the same moment can never
+overwrite each other (one gets "someone else changed this — refresh"). Without the binding
+the portal keeps working on KV exactly as before.
+
+1. `cd worker-oc-store && npx wrangler deploy`
+2. Pages → Settings → Bindings → Durable Object: variable `OC_DO`, class `OcDocument`, script `aistrata-oc-store`.
+3. Redeploy Pages. Existing OCs are read from KV until their next save, which moves them into
+   the Durable Object; KV keeps a mirror copy (used by reminders and as a backup).
 
 ### What was carried over from EasiStrata (reference repo)
 
@@ -147,11 +161,12 @@ Four reviews (lot owner, engineer, UX designer, Victorian OC manager) found gaps
 
 Round 2 added email delivery (invites, notices with consent, reminders), the getting-started checklist, grouped and role-specific navigation, and accessibility fixes (dialog focus/trap and focus return, a bug where dialogs re-focused the first field on every keystroke, WCAG AA colour contrast, visible focus rings, skip link, `aria-current`/`aria-expanded`/`aria-pressed`, keyboard tabs, dismissible toasts, mobile drawer with scrim and Escape, documents open with a Print button instead of auto-printing, "Option available" instead of "Overdue" for optional arrears steps, health score never green while something is overdue).
 
-Still open (P2/P3): Part 10 approved-form notices, rules-making workflow, essential-safety-measures register, repair photos, a confirm dialog to replace browser `confirm()`, and moving storage to Durable Objects.
+Round 3 added the Part 10 workflow and notices (s 153–157), the rules workflow (s 138–142), the essential safety measures register, repair photos, an accessible confirmation dialog in place of the browser's `confirm()`, and optional Durable Object storage.
 
 ## Known limits / next steps
 
-- **Concurrency:** KV has no compare-and-set. Writes require the client's version and re-check it just before saving, which narrows but cannot close the race between two simultaneous editors in different Cloudflare locations. The fix is one Durable Object per OC (serialised writes) — needs a Worker with a DO binding attached to the Pages project.
+- **Concurrency:** on KV alone (no `OC_DO` binding) writes check the version just before saving, which narrows but cannot close the race between two simultaneous editors in different Cloudflare locations. Bind the Durable Object (above) to close it.
+- The essential-safety-measures schedule depends on the occupancy permit or maintenance determination; the portal does not know which measures a building has — copy them in.
 - Emailed notices are HTML emails (no PDF attachment yet); owners without email consent still need a printed copy posted.
   (the existing `worker/` `send_email` binding could be extended).
 - Business-day deadlines skip weekends but not Victorian public holidays.

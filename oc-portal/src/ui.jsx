@@ -203,6 +203,31 @@ export function Tabs({ tabs, value, onChange }) {
   );
 }
 
+// ------------------------------------------------------------ confirmation dialog
+/** An accessible replacement for window.confirm(): resolves true/false. Needs <ConfirmHost/> mounted once. */
+export function confirmDialog(text, { confirmLabel = 'Confirm', danger = true, title = 'Please confirm' } = {}) {
+  return new Promise((resolve) => {
+    window.dispatchEvent(new CustomEvent('oc-confirm', { detail: { text, confirmLabel, danger, title, resolve } }));
+  });
+}
+
+export function ConfirmHost() {
+  const [req, setReq] = useState(null);
+  useEffect(() => {
+    const on = (e) => setReq((cur) => { cur?.resolve(false); return e.detail; });
+    window.addEventListener('oc-confirm', on);
+    return () => window.removeEventListener('oc-confirm', on);
+  }, []);
+  if (!req) return null;
+  const done = (v) => { req.resolve(v); setReq(null); };
+  return (
+    <Modal title={req.title} onClose={() => done(false)}
+      footer={<><Button onClick={() => done(false)}>Cancel</Button><Button kind={req.danger ? 'danger' : 'primary'} onClick={() => done(true)}>{req.confirmLabel}</Button></>}>
+      <p>{req.text}</p>
+    </Modal>
+  );
+}
+
 // ------------------------------------------------------------ toasts
 const ToastCtx = createContext(() => {});
 export const useToast = () => useContext(ToastCtx);

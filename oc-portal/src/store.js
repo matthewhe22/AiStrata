@@ -49,14 +49,14 @@ export const live = {
       throw err;
     }
   },
-  async upload(oc, file) {
+  async upload(oc, file, purpose) {
     const data = await new Promise((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(String(r.result).split(',')[1]);
       r.onerror = () => reject(new Error('Could not read the file'));
       r.readAsDataURL(file);
     });
-    return api('/api/oc/file', { method: 'POST', body: { ocId: oc.id, name: file.name, mime: file.type || 'application/octet-stream', data } });
+    return api('/api/oc/file', { method: 'POST', body: { ocId: oc.id, name: file.name, mime: file.type || 'application/octet-stream', data, purpose } });
   },
   fileUrl: (oc, fileId) => `/api/oc/file?ocId=${encodeURIComponent(oc.id)}&id=${encodeURIComponent(fileId)}`,
   async logout() {

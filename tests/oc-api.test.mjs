@@ -133,6 +133,25 @@ test('OC API: create, invite links, permissions, privacy, concurrency, files, as
   assert.equal(up.status, 200);
   assert.equal((await call(file, 'POST', '/api/oc/file', { cookie: bob, body: { ocId, name: 'x.pdf', mime: 'application/pdf', data } })).status, 403);
   assert.equal((await call(file, 'POST', '/api/oc/file', { cookie: ann, body: { ocId, name: 'x.pdf', mime: 'application/pdf', data: 'not base64!!' } })).status, 400);
+  // Owners may upload repair photos (images only) and attach them to repairs they reported.
+  const png = Buffer.from('\x89PNG\r\n\x1a\nfake').toString('base64');
+  assert.equal((await call(file, 'POST', '/api/oc/file', { cookie: bob, body: { ocId, name: 'x.pdf', mime: 'application/pdf', data, purpose: 'repair' } })).status, 400);
+  const photo = await call(file, 'POST', '/api/oc/file', { cookie: bob, body: { ocId, name: 'leak.png', mime: 'image/png', data: png, purpose: 'repair' } });
+  assert.equal(photo.status, 200, JSON.stringify(photo.body));
+  let bv = (await call(get, 'GET', `/api/oc/get?id=${ocId}`, { cookie: bob })).body.oc.version;
+  const rep = await call(action, 'POST', '/api/oc/action', { cookie: bob, body: { ocId, version: bv, type: 'reportMaintenance', payload: { title: 'Leak', description: 'Gutter' } } });
+  assert.equal(rep.status, 200, JSON.stringify(rep.body));
+  const repId = rep.body.oc.maintenance.at(-1).id;
+  assert.equal(rep.body.oc.maintenance.at(-1).mine, true);
+  const att = await call(action, 'POST', '/api/oc/action', { cookie: bob, body: { ocId, version: rep.body.oc.version, type: 'addRepairPhoto', payload: { id: repId, fileId: photo.body.fileId } } });
+  assert.equal(att.status, 200, JSON.stringify(att.body));
+  const inline = await file.onRequestGet({ request: new Request(`${BASE}/api/oc/file?ocId=${ocId}&id=${photo.body.fileId}&inline=1`, { headers: { cookie: ann } }), env });
+  assert.match(inline.headers.get('content-disposition'), /^inline/);
+  const pdfInline = await file.onRequestGet({ request: new Request(`${BASE}/api/oc/file?ocId=${ocId}&id=${up.body.fileId}&inline=1`, { headers: { cookie: ann } }), env });
+  assert.match(pdfInline.headers.get('content-disposition'), /^attachment/);
+  // Owner view carries the rules and safety records.
+  const ov = (await call(get, 'GET', `/api/oc/get?id=${ocId}`, { cookie: bob })).body.oc;
+  assert.ok(Array.isArray(ov.rulesChanges) && ov.esm);
   const req = new Request(`${BASE}/api/oc/file?ocId=${ocId}&id=${up.body.fileId}`, { headers: { cookie: bob } });
   const dl = await file.onRequestGet({ request: req, env });
   assert.equal(dl.status, 200);

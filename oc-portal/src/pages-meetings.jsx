@@ -4,13 +4,13 @@ import {
   thresholds, tally, quorum, lotLabel, ownerNames, addDays, docs, tierOf, STATUTORY, upcomingMeetings, lastAgm, addMonths, proxyValidAt,
 } from '../../oc-core/src/index.js';
 import { useOc } from './ctx.js';
-import { Button, Card, PageHeader, Badge, D, Empty, FormModal, Field, Input, Select, Textarea, Tabs, Check, Table, openDocument, Ref } from './ui.jsx';
+import { Button, Card, PageHeader, Badge, D, Empty, FormModal, Field, Input, Select, Textarea, Tabs, Check, Table, openDocument, Ref, confirmDialog } from './ui.jsx';
 
 /** Email via the server; show errors as toasts. */
 function useSender() {
   const { send, toast, emailEnabled } = useOc();
   const doSend = async (kind, payload, confirmText) => {
-    if (confirmText && !window.confirm(confirmText)) return;
+    if (confirmText && !(await confirmDialog(confirmText, { confirmLabel: 'Send', danger: false }))) return;
     try { await send(kind, payload); } catch (e) { toast(e.message, 'err'); }
   };
   return { doSend, emailEnabled };

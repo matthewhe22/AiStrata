@@ -12,7 +12,7 @@
 // Notices go only to people who agreed to receive them by email; the response
 // lists lots that must be sent a printed copy instead.
 import { json } from '../_lib/auth.js';
-import { requireMember, getOc, putOc, viewFor, errorResponse, rateLimit } from '../_lib/oc-store.js';
+import { requireMember, viewFor, saveOcIfUnchanged, errorResponse, rateLimit } from '../_lib/oc-store.js';
 import { readJson, methodNotAllowed } from '../_lib/oc-http.js';
 import { sendEmail, emailConfigured, simpleEmail, esc } from '../_lib/email.js';
 import { applyCommand, docs, noticeRecipients, lotLabel, todayIso, OcError } from '../../../../oc-core/src/index.js';
@@ -116,11 +116,9 @@ export const onRequestPost = async ({ request, env }) => {
     if (!sentCount) return json({ error: 'The email could not be sent. Nothing was recorded — please try again or send it yourself.', code: 'send_failed' }, 502);
 
     next = apply(next, 'recordEmailsSent', { entries, what, private: kind === 'invite' }).oc;
-    const latest = await getOc(env, m.oc.id);
-    if (!latest || latest.version !== m.oc.version) {
+    if (!(await saveOcIfUnchanged(env, next, m.oc.version))) {
       return json({ error: 'The email was sent, but someone else changed the OC at the same moment, so it was not recorded. Record it manually.', code: 'conflict' }, 409);
     }
-    await putOc(env, next);
     return json({
       oc: viewFor(next, m.member),
       result: { summary: `Emailed ${what}`, sent: sentCount, failed: entries.filter((e) => e.status === 'failed').length, postLots: post.map((id) => lotLabel(next, id)) },

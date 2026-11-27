@@ -61,6 +61,8 @@ export function emptyOc({ id = newId('oc'), now = new Date().toISOString() } = {
     contracts: [],
     ordersNotices: [],
     disputes: [],
+    rulesChanges: [], // s 138–142: { id, title, change, consolidated, status: proposed|passed|lodged|recorded, ... }
+    esm: { buildingClass: '', builtBefore1994: false, anniversary: '', items: [], reports: [] }, // Building Regulations 2018 Pt 15
     certificates: [],
     documents: [],
     tasks: [],
@@ -93,6 +95,7 @@ export function normalizeOc(oc) {
   for (const [k, v] of Object.entries(base)) if (oc[k] === undefined) oc[k] = v;
   for (const [k, v] of Object.entries(base.profile)) if (oc.profile[k] === undefined) oc.profile[k] = v;
   for (const [k, v] of Object.entries(base.settings)) if (oc.settings[k] === undefined) oc.settings[k] = v;
+  for (const [k, v] of Object.entries(base.esm)) if (oc.esm[k] === undefined) oc.esm[k] = v;
   if (oc.profile.hasCommonProperty === undefined) oc.profile.hasCommonProperty = !oc.profile.servicesOnly;
   oc.members.forEach((m, i) => { if (!m.id) m.id = `mem_legacy${i}`; if (!m.label && m.email) m.label = m.email; });
   return oc;

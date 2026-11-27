@@ -344,3 +344,60 @@ export function interimSpecialNotice(oc, motionId, { date = todayIso() } = {}) {
   <div class="sig"><div>Secretary</div><div>Date</div></div>`;
   return page(`Interim special resolution — ${mo.title}`, body, oc);
 }
+
+// ------------------------------------------------------------ Part 10 notices (s 154, 155, 157)
+
+export function disputeNotice(oc, disputeId, kind, { date = todayIso() } = {}) {
+  const d = oc.disputes.find((x) => x.id === disputeId);
+  const lot = d.againstLotId ? lotById(oc, d.againstLotId) : null;
+  const ev = [...d.events].reverse().find((e) => e.stage === kind) || {};
+  const to = kind === 'no_action'
+    ? (d.raisedByLotId ? `${h(ownerNames(lotById(oc, d.raisedByLotId)))} (${h(lotLabel(oc, d.raisedByLotId))}) — the complainant` : 'The complainant')
+    : `${d.respondent?.kind === 'occupier' ? `${h(d.respondent.name || 'The occupier')}, occupier of` : `${h(ownerNames(lot))}, owner of`} ${h(lotLabel(oc, d.againstLotId))}`;
+  let title; let body;
+  if (kind === 'no_action') {
+    title = 'Notice of Decision Not to Take Action';
+    body = `<p>The owners corporation has considered your complaint about <strong>${h(d.subject)}</strong> and has decided not to take action under Part 10 of the ${ACT}, or to apply to VCAT, in respect of the alleged breach.</p>
+    <h2>Reasons for the decision (s 154(2))</h2><p>${h(ev.reasons || ev.note || '').replace(/\n/g, '<br>')}</p>
+    <p>You may contact Consumer Affairs Victoria for help, or apply to VCAT yourself in relation to the dispute.</p>
+    <p class="small muted">Given under section 154 of the ${ACT}.</p>`;
+  } else if (kind === 'notice_to_rectify') {
+    title = 'Notice to Rectify Breach';
+    body = `<div class="box warn"><strong>The owners corporation alleges that you have breached ${d.kind === 'rules' ? 'the rules of the owners corporation' : 'the Owners Corporations Act 2006 or Regulations'}.</strong></div>
+    <h2>The alleged breach (s 155(2))</h2><p>${h(ev.breach || '').replace(/\n/g, '<br>')}</p>
+    <p><strong>You are required to rectify the breach within 28 days after the date of this notice — by ${fmtDate(ev.rectifyBy || addDays(date, 28))}.</strong></p>
+    <p>If the breach is not rectified, the owners corporation may give you a final notice and may then apply to VCAT for an order (s 157).</p>
+    ${ev.copyToOwner ? `<p class="small">A copy of this notice has been given to the lot owner, ${h(ownerNames(lot))} (s 155(4)).</p>` : ''}
+    <p class="small muted">Given under section 155 of the ${ACT}. This notice must be in the approved form — check consumer.vic.gov.au for the current form.</p>`;
+  } else if (kind === 'final_notice') {
+    title = 'Final Notice — Breach';
+    body = `<div class="box warn"><strong>You were given a notice to rectify a breach and the breach has not been rectified.</strong></div>
+    <h2>The breach</h2><p>${h(ev.breach || '').replace(/\n/g, '<br>')}</p>
+    <p><strong>You must rectify the breach within 28 days after the date of this notice — by ${fmtDate(ev.rectifyBy || addDays(date, 28))}.</strong></p>
+    <p><strong>If the breach is not rectified within that time, the owners corporation may decide to apply to VCAT for an order requiring the rectification of the breach.</strong></p>
+    <p class="small muted">Given under section 157 of the ${ACT}, in the approved form.</p>`;
+  } else {
+    title = 'Notice of Decision';
+    body = `<p>After the final notice about <strong>${h(d.subject)}</strong>, the owners corporation decided to <strong>${ev.decision === 'vcat' ? 'apply to VCAT for an order requiring the breach to be rectified' : 'take no further action'}</strong>.</p>
+    ${ev.note ? `<p>${h(ev.note).replace(/\n/g, '<br>')}</p>` : ''}
+    <p class="small muted">Given to the person in breach and to the complainant under section 157(3) of the ${ACT}.</p>`;
+  }
+  const html = `${letterhead(oc, title, `Notice date<br><strong>${fmtDate(date)}</strong>`)}
+  <div class="box"><div class="small muted">To</div><strong>${to}</strong></div>${body}
+  <div class="sig"><div>Secretary, for the owners corporation</div><div>Date</div></div>`;
+  return page(title, html, oc);
+}
+
+// ------------------------------------------------------------ certified consolidated rules (s 142)
+
+export function certifiedRulesDoc(oc, rulesId) {
+  const r = oc.rulesChanges.find((x) => x.id === rulesId);
+  const m = oc.motions.find((x) => x.id === r.resolutionId);
+  const body = `${letterhead(oc, 'Rules of the Owners Corporation (consolidated)', `Plan<br><strong>${h(oc.profile.planNumber)}</strong>`)}
+  <div>${h(r.consolidated).replace(/\n/g, '<br>')}</div>
+  <h2>Certification (s 142)</h2>
+  <p>I certify that this is a true copy of the rules of ${h(ocName(oc))}${oc.profile.ocNumber ? ` (${h(oc.profile.ocNumber)})` : ''}, Plan of Subdivision ${h(oc.profile.planNumber)}, incorporating the ${h(r.title)} made by special resolution${m ? ` (“${h(m.title)}”, passed ${fmtDate(m.decidedAt)})` : ''} under section 138 of the ${ACT}.</p>
+  <div class="sig"><div>Secretary of the owners corporation</div><div>Date</div></div>
+  <p class="small muted">Lodge with Land Use Victoria to have the rules recorded. The rules take effect on the day they are recorded, or a later date stated in them (s 142(4)–(5)).</p>`;
+  return page(`Rules — ${r.title}`, body, oc);
+}

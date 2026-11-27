@@ -228,3 +228,9 @@ details summary { cursor: pointer; color: var(--ink-2); font-weight: 500; margin
 }
 @media print { .side, .topbar, .demo-banner, .chat-in, .ph-a { display: none !important; } .shell { display: block; } }
 .box-soft { background: var(--surface-2); border: 1px solid var(--hair); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; } .box-soft p { margin: 0; }
+
+/* repair photos */
+.photos { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.photos img { width: 88px; height: 88px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line, #E5E7EB); display: block; }
+.pre-wrap { white-space: pre-wrap; font: inherit; margin: 8px 0; }
+.red { color: var(--red); font-weight: 600; }

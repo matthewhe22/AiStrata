@@ -7,7 +7,7 @@ import {
 import { useOc } from './ctx.js';
 import { usableResolutions, resolutionOptions } from './resolutions.js';
 import {
-  Button, Card, PageHeader, Badge, Money, D, Table, Empty, FormModal, Field, Input, Select, Textarea, Check, Tabs, openDocument, downloadCsv, Ref,
+  Button, Card, PageHeader, Badge, Money, D, Table, Empty, FormModal, Field, Input, Select, Textarea, Check, Tabs, openDocument, downloadCsv, Ref, confirmDialog,
 } from './ui.jsx';
 
 const isAdmin = (r) => r === 'admin';
@@ -218,6 +218,7 @@ export function RepairsPage() {
             <Button size="sm" onClick={() => setUpd({ w, mode: 'note' })}>Add note</Button>
             <Button size="sm" onClick={() => run('updateMaintenance', { id: w.id, status: 'cancelled' })}>Cancel</Button>
           </div>}
+          <Photos w={w} />
           <details><summary className="small">History ({w.log.length})</summary><ul className="facts small">{w.log.map((l, i) => <li key={i}><D d={l.at} /> — {l.note}</li>)}</ul></details>
         </Card>
       ))}
@@ -225,6 +226,33 @@ export function RepairsPage() {
       {add && <ReportModal onClose={() => setAdd(false)} />}
       {upd && <UpdateRepair {...upd} onClose={() => setUpd(null)} />}
     </>
+  );
+}
+
+function Photos({ w }) {
+  const { oc, role, run, store, toast } = useOc();
+  const [busy, setBusy] = useState(false);
+  const canAdd = (isAdmin(role) || w.mine) && (w.photos || []).length < 8;
+  const add = async (file) => {
+    if (!file) return;
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) { toast('Choose a PNG, JPEG or WebP photo', 'err'); return; }
+    if (file.size > 3 * 1024 * 1024) { toast('Photos must be 3 MB or smaller', 'err'); return; }
+    setBusy(true);
+    try {
+      const up = await store.upload(oc, file, 'repair');
+      await run('addRepairPhoto', { id: w.id, fileId: up.fileId, caption: file.name });
+    } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
+  };
+  if (!(w.photos || []).length && !canAdd) return null;
+  return (
+    <div className="photos">
+      {(w.photos || []).map((p) => (
+        <a key={p.fileId} href={`${store.fileUrl(oc, p.fileId)}&inline=1`} target="_blank" rel="noreferrer">
+          <img src={`${store.fileUrl(oc, p.fileId)}&inline=1`} alt={p.caption || 'Repair photo'} loading="lazy" />
+        </a>
+      ))}
+      {canAdd && <label className="btn btn-secondary btn-sm">{busy ? 'Uploading…' : 'Add photo'}<input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy} onChange={(e) => add(e.target.files[0])} /></label>}
+    </div>
   );
 }
 
@@ -316,18 +344,31 @@ function CertModal({ onClose }) {
   );
 }
 
-// ============================================================ Disputes
-const STAGES = [
-  ['meeting', 'Parties meet (model rule 6 — within 14 working days)'],
-  ['decision', 'OC decides whether to take action (s 153)'],
-  ['no_action', 'OC decides not to act — notice given to the complainant (s 154)'],
-  ['notice_to_rectify', 'Notice to rectify breach (s 155, ≥ 28 days)'],
-  ['final_notice', 'Final notice (s 157)'],
-  ['cav', 'Referred to Consumer Affairs Victoria'],
-  ['vcat', 'Application to VCAT (Pt 11)'],
-  ['resolved', 'Resolved'],
-  ['withdrawn', 'Withdrawn'],
-];
+// ============================================================ Disputes (Part 10)
+const STAGE_LABEL = {
+  complaint: 'Complaint lodged', meeting: 'Parties met (grievance process)', decision: 'OC decision (s 153)', no_action: 'Notice of no action (s 154)',
+  notice_to_rectify: 'Notice to rectify (s 155)', final_notice: 'Final notice (s 157)', final_decision: 'Decision after final notice (s 157)',
+  cav: 'Referred to Consumer Affairs Victoria', vcat: 'Application to VCAT', resolved: 'Resolved', withdrawn: 'Withdrawn',
+};
+const NOTICE_DOCS = { no_action: 'Notice with reasons (s 154)', notice_to_rectify: 'Notice to rectify (s 155)', final_notice: 'Final notice (s 157)', final_decision: 'Decision notice (s 157(3))' };
+
+/** The steps that can sensibly follow the current one (the engine enforces the rules). */
+function nextStages(d) {
+  const last = [...d.events].reverse().find((e) => e.stage === d.stage) || {};
+  const close = ['resolved', 'withdrawn'];
+  switch (d.stage) {
+    case 'complaint': return ['meeting', 'decision', 'cav', ...close];
+    case 'meeting': return ['decision', 'meeting', 'cav', ...close];
+    case 'decision': return last.decision === 'no_action' ? ['no_action', ...close] : last.decision === 'vcat' ? ['vcat', ...close] : ['notice_to_rectify', ...close];
+    case 'no_action': return ['cav', ...close];
+    case 'notice_to_rectify': return ['final_notice', ...close];
+    case 'final_notice': return ['final_decision', ...close];
+    case 'final_decision': return last.decision === 'vcat' ? ['vcat', ...close] : close;
+    case 'cav': return ['meeting', 'decision', 'vcat', ...close];
+    case 'vcat': return close;
+    default: return close;
+  }
+}
 
 export function DisputesPage() {
   const { oc, role } = useOc();
@@ -335,14 +376,24 @@ export function DisputesPage() {
   const [adv, setAdv] = useState(null);
   return (
     <>
-      <PageHeader title="Disputes & complaints" sub={<>Grievance procedure <Ref>s 152–157</Ref>; disputes are reported to the next AGM <Ref>s 159</Ref>.</>}
+      <PageHeader title="Disputes & complaints" sub={<>Grievance process first, then the OC decides <Ref>s 152–157</Ref>. Disputes are reported to the next AGM <Ref>s 159</Ref>.</>}
         actions={<Button kind="primary" onClick={() => setAdd(true)}>Raise a complaint</Button>} />
       {oc.disputes.length === 0 && <Empty title="No disputes">Most disputes in small OCs settle with a conversation. If not, follow the steps here — Consumer Affairs Victoria offers free help before VCAT.</Empty>}
       {[...oc.disputes].reverse().map((d) => (
-        <Card key={d.id} title={d.subject} action={<Badge status={d.stage} />}>
+        <Card key={d.id} title={d.subject} action={<Badge status={d.stage}>{STAGE_LABEL[d.stage]}</Badge>}>
           <p>{d.description}</p>
-          <p className="muted small">{d.raisedByLotId ? `Raised by ${lotLabel(oc, d.raisedByLotId)}` : ''}{d.againstLotId ? ` about ${lotLabel(oc, d.againstLotId)}` : ''} · <D d={d.raisedAt} />{d.nextStepDue ? <> · next step by <D d={d.nextStepDue} /></> : ''}</p>
-          <ol className="timeline">{d.events.map((e, i) => <li key={i}><D d={e.at} /> — <strong>{e.stage.replace(/_/g, ' ')}</strong>{e.note ? `: ${e.note}` : ''}</li>)}</ol>
+          <p className="muted small">{d.raisedByLotId ? `Raised by ${lotLabel(oc, d.raisedByLotId)}` : ''}{d.againstLotId ? ` about ${lotLabel(oc, d.againstLotId)}${d.respondent?.kind === 'occupier' ? ` (occupier${d.respondent.name ? `: ${d.respondent.name}` : ''})` : ''}` : ''} · <D d={d.raisedAt} />{d.nextStepDue ? <> · next step by <D d={d.nextStepDue} /></> : ''}</p>
+          <ol className="timeline">{d.events.map((e, i) => (
+            <li key={i}><D d={e.at} /> — <strong>{STAGE_LABEL[e.stage] || e.stage}</strong>
+              {e.outcome && ` — ${e.outcome === 'resolved' ? 'resolved' : 'not resolved'}`}
+              {e.decision && ` — ${{ act: 'take action', vcat: 'apply to VCAT', no_action: 'no action', no_further_action: 'no further action' }[e.decision]}`}
+              {e.rectifyBy && <> — rectify by <D d={e.rectifyBy} /></>}
+              {(e.reasons || e.note) && `: ${e.reasons || e.note}`}
+              {e.grounds && <div className="small muted">Grounds: {e.grounds}</div>}
+              {e.breach && <div className="small muted">Breach: {e.breach}</div>}
+              {isAdmin(role) && NOTICE_DOCS[e.stage] && <div><Button size="sm" onClick={() => openDocument(docs.disputeNotice(oc, d.id, e.stage, { date: e.at }), e.stage)}>{NOTICE_DOCS[e.stage]}</Button></div>}
+            </li>))}
+          </ol>
           {isAdmin(role) && !['resolved', 'withdrawn'].includes(d.stage) && <Button size="sm" onClick={() => setAdv(d)}>Next step…</Button>}
         </Card>
       ))}
@@ -354,7 +405,7 @@ export function DisputesPage() {
 
 function DisputeModal({ onClose }) {
   const { oc, run, lotId } = useOc();
-  const [f, setF] = useState({ subject: '', description: '', kind: 'rules', raisedByLotId: lotId || '', againstLotId: '' });
+  const [f, setF] = useState({ subject: '', description: '', kind: 'rules', raisedByLotId: lotId || '', againstLotId: '', respondentKind: 'owner', respondentName: '' });
   const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const lots = [['', '—'], ...oc.lots.map((l) => [l.id, lotLabel(oc, l.id)])];
   return (
@@ -362,21 +413,49 @@ function DisputeModal({ onClose }) {
       <Field label="Subject" wide><Input value={f.subject} onChange={s('subject')} /></Field>
       <Field label="Type"><Select value={f.kind} onChange={s('kind')} options={[['rules', 'Breach of rules'], ['fees', 'Disputed fees'], ['common_property', 'Common property'], ['other', 'Other']]} /></Field>
       <Field label="Raised by"><Select value={f.raisedByLotId} onChange={s('raisedByLotId')} options={lots} /></Field>
-      <Field label="About"><Select value={f.againstLotId} onChange={s('againstLotId')} options={lots} /></Field>
+      <Field label="About lot"><Select value={f.againstLotId} onChange={s('againstLotId')} options={lots} /></Field>
+      {f.againstLotId && <Field label="Who"><Select value={f.respondentKind} onChange={s('respondentKind')} options={[['owner', 'The lot owner'], ['occupier', 'A tenant / occupier']]} /></Field>}
+      {f.againstLotId && f.respondentKind === 'occupier' && <Field label="Occupier's name"><Input value={f.respondentName} onChange={s('respondentName')} /></Field>}
       <Field label="What happened?" wide><Textarea value={f.description} onChange={s('description')} rows={5} /></Field>
     </FormModal>
   );
 }
 
 function AdvanceModal({ d, onClose }) {
-  const { run } = useOc();
-  const [stage, setStage] = useState('meeting');
-  const [note, setNote] = useState('');
+  const { oc, run, today } = useOc();
+  const options = nextStages(d);
+  const [f, setF] = useState({ stage: options[0], outcome: 'not_resolved', decision: 'act', finalDecision: 'vcat', grounds: '', breach: '', note: '', resolutionId: '' });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  const resolutions = usableResolutions(oc, today, { purposes: ['legal', 'general'], unused: false });
+  const submit = () => run('advanceDispute', {
+    id: d.id, stage: f.stage, note: f.note,
+    ...(f.stage === 'meeting' && { outcome: f.outcome }),
+    ...(f.stage === 'decision' && { decision: f.decision, grounds: f.grounds, resolutionId: f.resolutionId || undefined }),
+    ...(f.stage === 'notice_to_rectify' && { breach: f.breach }),
+    ...(f.stage === 'final_decision' && { decision: f.finalDecision }),
+    ...(f.stage === 'vcat' && { resolutionId: f.resolutionId || undefined }),
+  });
   return (
-    <FormModal title={`Next step — ${d.subject}`} onClose={onClose} onSubmit={() => run('advanceDispute', { id: d.id, stage, note })}>
-      <Field label="Step" wide><Select value={stage} onChange={setStage} options={STAGES} /></Field>
-      <Field label="Note" wide><Textarea value={note} onChange={setNote} rows={3} /></Field>
-      {['notice_to_rectify', 'final_notice', 'vcat'].includes(stage) && <p className="muted small field-wide">Notices to rectify and final notices must use the approved forms (consumer.vic.gov.au) and are decided by the OC, not by one owner.</p>}
+    <FormModal wide title={`Next step — ${d.subject}`} onClose={onClose} onSubmit={submit}>
+      <Field label="Step" wide><Select value={f.stage} onChange={s('stage')} options={options.map((k) => [k, STAGE_LABEL[k]])} /></Field>
+      {f.stage === 'meeting' && <>
+        <Field label="Outcome"><Select value={f.outcome} onChange={s('outcome')} options={[['not_resolved', 'Not resolved'], ['resolved', 'Resolved']]} /></Field>
+        <p className="field-wide muted small">Under the model rules the parties meet within 14 working days to try to settle it. Keep notes of what was agreed.</p>
+      </>}
+      {f.stage === 'decision' && <>
+        <Field label="The OC decides to"><Select value={f.decision} onChange={s('decision')} options={[['act', 'Take action — give a notice to rectify'], ['vcat', 'Apply to VCAT'], ['no_action', 'Take no action']]} /></Field>
+        {f.decision !== 'no_action' && <Field label="Reasonable grounds for believing there was a breach" wide hint="s 153(4) — e.g. photos, dates, what was seen"><Textarea value={f.grounds} onChange={s('grounds')} rows={3} /></Field>}
+        <Field label="Resolution (optional)" wide><Select value={f.resolutionId} onChange={s('resolutionId')} options={resolutionOptions(resolutions, '— decided by the committee/office holders —')} /></Field>
+      </>}
+      {f.stage === 'no_action' && <p className="field-wide muted small">The complainant must be told why the OC will not act (s 154). The reasons go in the note below and on the notice.</p>}
+      {f.stage === 'notice_to_rectify' && <>
+        <Field label="The alleged breach" wide hint="Which rule or section, and what happened (s 155(2))"><Textarea value={f.breach} onChange={s('breach')} rows={3} /></Field>
+        <p className="field-wide muted small">The person has 28 days to fix it. {d.respondent?.kind === 'occupier' ? 'A copy goes to the lot owner (s 155(4)). ' : ''}Use the approved form from consumer.vic.gov.au — the portal’s notice sets out the same content.</p>
+      </>}
+      {f.stage === 'final_decision' && <Field label="Decision"><Select value={f.finalDecision} onChange={s('finalDecision')} options={[['vcat', 'Apply to VCAT'], ['no_further_action', 'Take no further action']]} /></Field>}
+      {f.stage === 'final_decision' && <p className="field-wide muted small">Give notice of the decision to the person in breach and to the complainant (s 157(3)).</p>}
+      {f.stage === 'vcat' && <Field label="Resolution (optional)" wide><Select value={f.resolutionId} onChange={s('resolutionId')} options={resolutionOptions(resolutions, '— none —')} /></Field>}
+      <Field label={f.stage === 'no_action' ? 'Reasons' : 'Note'} wide><Textarea value={f.note} onChange={s('note')} rows={3} /></Field>
     </FormModal>
   );
 }
@@ -397,7 +476,7 @@ export function DocumentsPage() {
             { h: 'Title', r: (d) => (d.fileId ? <a href={store.fileUrl(oc, d.fileId)}>{d.title}</a> : /^https?:\/\//i.test(d.url || '') ? <a href={d.url} target="_blank" rel="noreferrer noopener">{d.title}</a> : d.title) },
             { h: 'Date', r: (d) => <D d={d.date} /> },
             { h: 'File', r: (d) => <span className="muted small">{d.fileName || (d.url ? 'link' : 'record only')}</span> },
-            { h: '', r: (d) => isAdmin(role) && <Button size="sm" onClick={async () => { if (window.confirm(`Remove “${d.title}”? Records must normally be kept for 7 years (s 145).`)) await run('removeDocument', { id: d.id, confirm: true }); }}>Remove</Button> },
+            { h: '', r: (d) => isAdmin(role) && <Button size="sm" onClick={async () => { if (await confirmDialog(`Remove “${d.title}”? Records must normally be kept for 7 years (s 145).`, { confirmLabel: 'Remove' })) await run('removeDocument', { id: d.id, confirm: true }); }}>Remove</Button> },
           ]} />
         </Card>
       ))}
@@ -483,7 +562,7 @@ export function SettingsPage() {
                   <span>{m.label || (you ? 'You' : 'An owner')}{you && ' (you)'} {m.lotId && <span className="muted small">· {lotLabel(oc, m.lotId)}</span>} <Badge status={joined ? 'passed' : 'draft'}>{joined ? 'Active' : 'Invited'}</Badge></span>
                   <span className="row"><Badge status={m.role} />
                     {admin && !joined && <Button size="sm" onClick={async () => { const r = await run('setMember', { memberId: m.id, role: m.role, lotId: m.lotId, reissue: true }); if (r?.inviteToken) setLink(`${window.location.origin}/oc/?join=${oc.id}.${r.inviteToken}`); }}>New link</Button>}
-                    {admin && !you && <Button size="sm" onClick={async () => { if (window.confirm(`Remove ${m.label || 'this member'}'s access to the portal?`)) await run('removeMember', { memberId: m.id }); }}>Remove</Button>}
+                    {admin && !you && <Button size="sm" onClick={async () => { if (await confirmDialog(`Remove ${m.label || 'this member'}'s access to the portal?`, { confirmLabel: 'Remove access' })) await run('removeMember', { memberId: m.id }); }}>Remove</Button>}
                   </span>
                 </li>
               );

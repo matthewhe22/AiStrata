@@ -6,12 +6,13 @@ import {
   todayIso, fmtMoney, lotLabel, thresholds, TIER_DEFS, currentFy, lastAgm, addMonths,
 } from '../../oc-core/src/index.js';
 import { live, demo } from './store.js';
-import { Button, Card, PageHeader, Badge, Stat, Empty, ToastHost, useToast, Ref, D, cx, FormModal, Field, Input, Textarea } from './ui.jsx';
+import { Button, Card, PageHeader, Badge, Stat, Empty, ToastHost, ConfirmHost, useToast, Ref, D, cx, FormModal, Field, Input, Textarea } from './ui.jsx';
 import { SetupWizard } from './setup.jsx';
 import { LeviesPage, MoneyPage } from './pages-money.jsx';
 import { MeetingsPage } from './pages-meetings.jsx';
 import { RegisterPage, InsurancePage, RepairsPage, CertificatesPage, DisputesPage, DocumentsPage, SettingsPage } from './pages-records.jsx';
 import { AssistantPage } from './assistant.jsx';
+import { RulesPage, SafetyPage } from './pages-safety.jsx';
 
 import { OcCtx, useOc, go } from './ctx.js';
 
@@ -23,6 +24,8 @@ const NAV = [
   ['meetings', 'Meetings & votes', 'M4 5h16v11H8l-4 4z'],
   ['register', 'Lots & register', 'M5 4h14v16H5zM9 8h6M9 12h6M9 16h4'],
   ['insurance', 'Insurance', 'M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z'],
+  ['safety', 'Fire safety', 'M12 3c3 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 1 2 1 3 3 4 0-3-1-5 0-8z'],
+  ['rules', 'Rules', 'M6 3h12v18H6zM9 7h6M9 11h6M9 15h3'],
   ['repairs', 'Repairs', 'M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z'],
   ['certificates', 'Certificates', 'M6 3h9l3 3v15H6zM9 12h6M9 16h6'],
   ['disputes', 'Disputes', 'M12 3v18M5 7h14M5 7l-3 7h6zM19 7l-3 7h6z'],
@@ -236,14 +239,14 @@ const ADMIN_GROUPS = [
   [null, ['dashboard', 'compliance']],
   ['Money', ['levies', 'money']],
   ['Decisions', ['meetings']],
-  ['Property', ['repairs', 'insurance']],
-  ['Records', ['register', 'documents', 'certificates', 'disputes']],
+  ['Property', ['repairs', 'insurance', 'safety']],
+  ['Records', ['register', 'rules', 'documents', 'certificates', 'disputes']],
   ['Help', ['assistant', 'settings']],
 ];
 const OWNER_GROUPS = [
   [null, ['dashboard', 'levies', 'meetings']],
-  ['Property', ['repairs', 'insurance']],
-  ['Records', ['register', 'documents', 'disputes', 'compliance', 'money']],
+  ['Property', ['repairs', 'insurance', 'safety']],
+  ['Records', ['register', 'rules', 'documents', 'disputes', 'compliance', 'money']],
   ['Help', ['assistant', 'settings']],
 ];
 const OWNER_LABELS = { levies: 'My fees', money: 'OC accounts', compliance: 'OC obligations' };
@@ -292,7 +295,7 @@ function Shell({ store, session, onSwitch, onSignOut }) {
   const pages = {
     dashboard: Dashboard, compliance: CompliancePage, levies: LeviesPage, money: MoneyPage, meetings: MeetingsPage,
     register: RegisterPage, insurance: InsurancePage, repairs: RepairsPage, certificates: CertificatesPage,
-    disputes: DisputesPage, documents: DocumentsPage, assistant: AssistantPage, settings: SettingsPage,
+    disputes: DisputesPage, documents: DocumentsPage, rules: RulesPage, safety: SafetyPage, assistant: AssistantPage, settings: SettingsPage,
   };
   const Page = pages[route] || Dashboard;
   const admin = state.role === 'admin';
@@ -476,4 +479,4 @@ function Root() {
   return <Shell key={session.oc.id} store={store} session={session} onSwitch={() => (store.mode === 'demo' ? null : setPhase('picker'))} onSignOut={signOut} />;
 }
 
-createRoot(document.getElementById('root')).render(<ToastHost><Root /></ToastHost>);
+createRoot(document.getElementById('root')).render(<ToastHost><Root /><ConfirmHost /></ToastHost>);

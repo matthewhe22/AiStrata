@@ -9,8 +9,7 @@ import { useOc } from './ctx.js';
 import { usableResolutions, resolutionOptions } from './resolutions.js';
 import {
   Button, Card, PageHeader, Badge, Money, D, Table, Empty, FormModal, Field, Input, Select, Tabs, Stat, Check, Textarea,
-  openDocument, downloadCsv, Ref,
-} from './ui.jsx';
+  openDocument, downloadCsv, Ref, confirmDialog } from './ui.jsx';
 
 const isAdmin = (role) => role === 'admin';
 
@@ -91,7 +90,7 @@ function AdminLevies() {
         <FormModal title="Payments received" submitLabel="Close" onClose={() => setModal(null)} onSubmit={async () => {}}>
           <ul className="facts field-wide">{modal.levy.payments.map((p) => (
             <li key={p.id} className="row between"><span><D d={p.date} /> · {p.method} {p.ref && `· ${p.ref}`}</span><span className="row"><Money cents={p.amountCents} />
-              <Button size="sm" onClick={async () => { if (window.confirm('Reverse this payment? The cash book entry is removed too.')) { await run('reversePayment', { levyId: modal.levy.id, paymentId: p.id }); setModal(null); } }}>Reverse</Button></span></li>))}
+              <Button size="sm" onClick={async () => { if (await confirmDialog('Reverse this payment? The cash book entry is removed too.', { confirmLabel: 'Reverse payment' })) { await run('reversePayment', { levyId: modal.levy.id, paymentId: p.id }); setModal(null); } }}>Reverse</Button></span></li>))}
           </ul>
         </FormModal>
       )}
@@ -387,7 +386,7 @@ function CashbookTab() {
           { h: 'Approval', r: (t) => <span className="small muted">{t.approval || (t.levyId ? 'Levy receipt' : t.resolutionId ? 'Resolution' : '')}</span> },
           { h: 'In', n: true, r: (t) => (t.type === 'income' ? <Money cents={t.amountCents} /> : '') },
           { h: 'Out', n: true, r: (t) => (t.type === 'expense' ? <Money cents={t.amountCents} /> : '') },
-          { h: '', r: (t) => isAdmin(role) && !t.levyId && <Button size="sm" onClick={async () => { if (window.confirm('Delete this cash book entry?')) await run('deleteTransaction', { id: t.id }); }}>Delete</Button> },
+          { h: '', r: (t) => isAdmin(role) && !t.levyId && <Button size="sm" onClick={async () => { if (await confirmDialog('Delete this cash book entry?', { confirmLabel: 'Delete' })) await run('deleteTransaction', { id: t.id }); }}>Delete</Button> },
         ]} />
       </Card>
       {add && <TxModal type={add} onClose={() => setAdd(null)} />}
