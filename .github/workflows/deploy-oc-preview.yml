@@ -27,9 +27,9 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: 2cbce9c1dba758a4a824d9a777ddc8b2
       WRANGLER_SEND_METRICS: 'false'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
