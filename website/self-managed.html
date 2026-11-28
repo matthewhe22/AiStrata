@@ -8,7 +8,7 @@
     <link rel="canonical" href="https://strataflow.work/self-managed">
     <link rel="alternate" hreflang="en-AU" href="https://strataflow.work/self-managed">
     <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large">
-    <meta property="og:title" content="StrataFlow Portal — run your owners corporation without a manager" />
+    <meta property="og:title" content="Run your owners corporation without a manager — StrataFlow Portal" />
     <meta property="og:description" content="Free portal for small self-managed owners corporations in Victoria: what is due, fees, meetings, votes and notices in one place." />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://strataflow.work/self-managed" />
@@ -76,18 +76,54 @@
         {
           "@type": "FAQPage",
           "mainEntity": [
-            { "@type": "Question", "name": "Can an owners corporation in Victoria manage itself without a manager?",
-              "acceptedAnswer": { "@type": "Answer", "text": "Yes. Only tier 1 owners corporations (more than 100 occupiable lots) must appoint a manager. A 3-lot owners corporation is tier 4 and may be run by its own lot owners, who must still meet the obligations of the Owners Corporations Act 2006 — for example holding an AGM, giving fee notices in the approved form, insuring the buildings and keeping a register." } },
-            { "@type": "Question", "name": "Which tier is a 3-lot owners corporation in Victoria?",
-              "acceptedAnswer": { "@type": "Answer", "text": "Tier 4. Tier 4 covers owners corporations with 3 to 9 occupiable lots; tier 5 covers two-lot subdivisions and services-only owners corporations, which are exempt from many obligations (Owners Corporations Act 2006 s 7 and 7A). Accessory lots such as car parks and storage are not counted." } },
-            { "@type": "Question", "name": "Does a small owners corporation have to hold an AGM?",
-              "acceptedAnswer": { "@type": "Answer", "text": "A tier 4 owners corporation (3 to 9 lots) must hold an annual general meeting, with no more than 15 months between AGMs (s 69), and must give each lot owner at least 14 days' written notice with the agenda, financial statements, proposed budget and the right to appoint a proxy (s 72). Two-lot owners corporations are exempt." } },
-            { "@type": "Question", "name": "How much does StrataFlow Portal cost?",
-              "acceptedAnswer": { "@type": "Answer", "text": "StrataFlow Portal is free for self-managed owners corporations: creating an OC, inviting the other owners and using the compliance tools costs nothing." } },
-            { "@type": "Question", "name": "Is StrataFlow Portal legal advice?",
-              "acceptedAnswer": { "@type": "Answer", "text": "No. It applies the Owners Corporations Act 2006 and Regulations 2018 to your owners corporation's records and gives general information with section references. For a dispute or an unusual situation, get professional advice or contact Consumer Affairs Victoria." } },
-            { "@type": "Question", "name": "Who can see an owners corporation's records in the portal?",
-              "acceptedAnswer": { "@type": "Answer", "text": "Office holders manage the records. Each lot owner joins with a single-use invitation link and sees the owners corporation's records and their own lot's details; other owners' contact details and other people's complaints stay private." } }
+            {
+              "@type": "Question",
+              "name": "Can an owners corporation in Victoria run without a manager?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Yes. Only tier 1 owners corporations (more than 100 lots) must appoint a manager. A 3-lot OC can be run by its owners, who must still meet the Owners Corporations Act 2006 — hold an AGM, give approved-form fee notices, insure the buildings and keep a register."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Which tier is a 3-lot owners corporation?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Tier 4, which covers 3 to 9 occupiable lots. Two-lot OCs are tier 5 and exempt from many obligations (s 7, s 7A). Car parks and storage lots don't count."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Does a small owners corporation need an AGM?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Yes, if it has 3 or more lots: no more than 15 months apart (s 69), with at least 14 days' written notice including the agenda, financial statements, budget and proxy rights (s 72). Two-lot OCs are exempt."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "How much does StrataFlow Portal cost?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Nothing. Creating an OC, inviting owners and using the compliance tools is free."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Is it legal advice?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "No. It applies the Act and Regulations to your OC's records, with section references. For disputes or unusual cases, get advice or contact Consumer Affairs Victoria."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Who can see our records?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Office holders manage the records. Each owner joins by a single-use invite and sees the OC's records and their own lot — not other owners' contact details or complaints."
+              }
+            }
           ]
         }
       ]
@@ -167,6 +203,9 @@
         .steps strong { display: block; }
         .steps span { color: var(--muted); }
 
+        .guide-links { list-style: none; margin-top: 24px; display: flex; flex-wrap: wrap; gap: 10px; }
+        .guide-links a { display: inline-block; padding: 10px 18px; border-radius: var(--pill); background: var(--white); border: 1px solid var(--hair); text-decoration: none; font-weight: 600; }
+        .guide-links a:hover { border-color: var(--primary); }
         .faq { margin-top: 32px; display: grid; gap: 10px; max-width: 820px; }
         details { background: var(--white); border: 1px solid var(--hair); border-radius: var(--radius); padding: 16px 18px; }
         summary { cursor: pointer; font-weight: 600; }
@@ -198,52 +237,50 @@
 <section class="hero">
     <div class="container">
         <p class="crumbs"><a href="/">StrataFlow</a> › Self-managed owners corporations</p>
-        <span class="badge">For self-managed owners corporations in Victoria</span>
-        <h1>Run your owners corporation yourselves — without missing a step.</h1>
-        <p class="lede"><strong>StrataFlow Portal</strong> is free software for small Victorian owners corporations that have no manager, built around the 3-lot townhouse block. It works out what the <em>Owners Corporations Act 2006</em> requires of your OC, tells you what is due, and prepares the notices, minutes and certificates for you.</p>
+        <h1>Run your owners corporation without a manager.</h1>
+        <p class="lede"><strong>StrataFlow Portal</strong> is free software for small Victorian owners corporations. It tracks what the <em>Owners Corporations Act 2006</em> requires — and prepares the paperwork.</p>
         <div class="buttons">
             <a href="/oc/?demo=1" class="btn btn-primary">Try the 3-lot demo</a>
             <a href="/oc/" class="btn btn-secondary">Create your OC — free</a>
         </div>
-        <p class="fine">The demo runs in your browser with sample data — no account needed.</p>
+        <p class="fine">No account needed for the demo.</p>
     </div>
 </section>
 
 <section class="band" id="features">
     <div class="container">
         <span class="eyebrow">What it does</span>
-        <h2>Everything a small owners corporation has to do, in one place.</h2>
-        <p class="sub">Each task shows why it matters, the section of the Act behind it, and the next step — so owners can share the job without being strata experts.</p>
+        <h2>Everything a small OC must do, in one place.</h2>
         <div class="grid three">
-            <div class="card"><h3>Compliance calendar</h3><p>AGM within 15 months, 14-day notices, budgets, financial statements, insurance renewals, 5-yearly valuations and certificate deadlines — worked out from your own records, with Victorian public holidays counted.</p><span class="ref">s 69, s 72</span></div>
-            <div class="card"><h3>Fees and arrears</h3><p>Fees split by lot liability, fee notices and final fee notices in the approved forms, bank-statement import, credits, and interest only when the OC has resolved to charge it.</p><span class="ref">s 23–32</span></div>
-            <div class="card"><h3>Meetings and ballots</h3><p>AGM notice packs, ballots and automatic tallies for ordinary, special, unanimous and interim resolutions, proxies, and minutes. Owners vote for their own lot.</p><span class="ref">s 69–99</span></div>
-            <div class="card"><h3>Insurance and safety</h3><p>Building and $20m public liability cover, renewal reminders, 5-yearly valuations, and an essential safety measures register for apartment-style buildings.</p><span class="ref">s 59–65</span></div>
-            <div class="card"><h3>Records and certificates</h3><p>The owners corporation register, rules changes, a document vault, and OC certificates for sales with the fee capped and the 10-business-day deadline tracked.</p><span class="ref">s 138–151</span></div>
-            <div class="card"><h3>Disputes and repairs</h3><p>Repairs any owner can report, with photos; and complaints that follow Part 10 step by step, with notices to rectify breach in the approved form.</p><span class="ref">s 152–159</span></div>
+            <div class="card"><h3>Compliance calendar</h3><p>AGMs, notices, budgets, insurance and certificate deadlines — worked out for you.</p><span class="ref">s 69, 72</span></div>
+            <div class="card"><h3>Fees and arrears</h3><p>Fees by lot liability, approved-form notices, bank import and credits.</p><span class="ref">s 23–32</span></div>
+            <div class="card"><h3>Meetings and ballots</h3><p>Notice packs, proxies, automatic tallies and minutes.</p><span class="ref">s 69–99</span></div>
+            <div class="card"><h3>Insurance and safety</h3><p>$20m cover, renewals, 5-yearly valuations and fire safety.</p><span class="ref">s 59–65</span></div>
+            <div class="card"><h3>Records and certificates</h3><p>Register, rules changes and s 151 certificates.</p><span class="ref">s 138–151</span></div>
+            <div class="card"><h3>Disputes and repairs</h3><p>Repair requests with photos and the Part 10 breach process.</p><span class="ref">s 152–159</span></div>
         </div>
     </div>
 </section>
 
 <section class="band band-grey" id="facts">
     <div class="container">
-        <span class="eyebrow">Key rules at a glance</span>
-        <h2>What the law asks of a 3-lot owners corporation in Victoria</h2>
-        <p class="sub">A summary of the main obligations under the <em>Owners Corporations Act 2006</em> (Vic) for a tier 4 owners corporation (3 to 9 lots). The portal tracks each one. <a href="/guides/self-managed-owners-corporation-victoria">Read the full guide</a>.</p>
+        <span class="eyebrow">Key rules</span>
+        <h2>What the law requires of a 3-lot OC in Victoria</h2>
+        <p class="sub">Owners Corporations Act 2006 (Vic), tier 4. <a href="/guides/self-managed-owners-corporation-victoria">Full guide</a>.</p>
         <dl class="facts">
-            <div><dt>Tier</dt><dd>3 to 9 occupiable lots is <strong>tier 4</strong>; a two-lot subdivision is tier 5 with many exemptions. <small>s 7, s 7A</small></dd></div>
-            <div><dt>Manager</dt><dd>Not required — only tier 1 (more than 100 lots) must appoint one. <small>s 119</small></dd></div>
-            <div><dt>Annual general meeting</dt><dd>Required, no more than <strong>15 months</strong> apart, with at least <strong>14 days'</strong> written notice including the agenda, financial statements, proposed budget and the right to appoint a proxy. <small>s 69, s 72</small></dd></div>
-            <div><dt>Quorum</dt><dd>50% of the lots (or of the lot entitlement). Without a quorum, resolutions are interim and take effect after 29 days unless challenged. <small>s 77, s 78</small></dd></div>
-            <div><dt>Special resolution</dt><dd>At least 75% of the votes — in a two-lot OC, both lots must agree. <small>s 96, s 7A</small></dd></div>
-            <div><dt>Fees</dt><dd>Shared by lot liability. Fee notice in the approved form gives <strong>28 days</strong> to pay; a final fee notice may follow, then VCAT if still unpaid 28 days later. <small>s 28, s 31, s 32</small></dd></div>
-            <div><dt>Interest on late fees</dt><dd>Only if a general meeting resolved to charge it, and no more than the Penalty Interest Rates Act rate. <small>s 29</small></dd></div>
-            <div><dt>Insurance</dt><dd>Reinstatement and replacement cover for buildings the OC must insure, public liability of at least <strong>$20 million</strong>, and a building valuation every <strong>5 years</strong>. <small>s 59, s 60, s 65</small></dd></div>
-            <div><dt>Records</dt><dd>Keep an owners corporation register and keep records for <strong>7 years</strong>. <small>s 145, s 147</small></dd></div>
-            <div><dt>OC certificate</dt><dd>Issue within <strong>10 business days</strong> of the application and fee; the fee is capped by the Regulations. <small>s 151</small></dd></div>
-            <div><dt>Breaches</dt><dd>Use the dispute process in the rules first; a notice to rectify gives 28 days, then a final notice, then VCAT. <small>s 153–157</small></dd></div>
+            <div><dt>Tier</dt><dd>3–9 lots is <strong>tier 4</strong>; two-lot OCs are tier 5, with exemptions. <small>s 7, 7A</small></dd></div>
+            <div><dt>Manager</dt><dd>Not required below tier 1 (100+ lots). <small>s 119</small></dd></div>
+            <div><dt>AGM</dt><dd>At most <strong>15 months</strong> apart; <strong>14 days'</strong> notice with agenda, statements, budget and proxy form. <small>s 69, 72</small></dd></div>
+            <div><dt>Quorum</dt><dd>50% of lots (or entitlement). Otherwise resolutions are interim for 29 days. <small>s 77, 78</small></dd></div>
+            <div><dt>Special resolution</dt><dd>75% of votes; both lots in a two-lot OC. <small>s 96, 7A</small></dd></div>
+            <div><dt>Fees</dt><dd>By lot liability. Approved fee notice, <strong>28 days</strong> to pay; then final notice, then VCAT. <small>s 28, 31, 32</small></dd></div>
+            <div><dt>Interest</dt><dd>Only if a general meeting resolves it; capped at the Penalty Interest Rates Act rate. <small>s 29</small></dd></div>
+            <div><dt>Insurance</dt><dd>Building cover, <strong>$20m</strong> public liability, valuation every <strong>5 years</strong>. <small>s 59, 60, 65</small></dd></div>
+            <div><dt>Records</dt><dd>Keep a register; keep records <strong>7 years</strong>. <small>s 145, 147</small></dd></div>
+            <div><dt>OC certificate</dt><dd>Within <strong>10 business days</strong> of application and fee; fee capped. <small>s 151</small></dd></div>
+            <div><dt>Breaches</dt><dd>Grievance process first; 28-day notice to rectify; final notice; VCAT. <small>s 153–157</small></dd></div>
         </dl>
-        <p class="fine">General information about the Act as at November 2026 — not legal advice. Check consumer.vic.gov.au for the current approved forms and fee units.</p>
+        <p class="fine">General information as at November 2026, not legal advice.</p>
     </div>
 </section>
 
@@ -252,50 +289,50 @@
         <span class="eyebrow">How it works</span>
         <h2>Set up in an afternoon.</h2>
         <ol class="steps">
-            <li><div><strong>Create the OC</strong><span>Plan number, the lots, entitlements and liabilities from your plan of subdivision.</span></div></li>
-            <li><div><strong>Invite the other owners</strong><span>Each owner joins with a single-use invitation link and sees their own lot, fees and votes.</span></div></li>
-            <li><div><strong>Follow the checklist</strong><span>Office holders, bank account, insurance, budget and fees — the portal walks you through them in order.</span></div></li>
-            <li><div><strong>Stay on track</strong><span>Reminder emails tell the office holders what is due; notices go to owners by email (with consent, with a PDF attached) or print for posting.</span></div></li>
+            <li><div><strong>Create your OC</strong><span>Lots, entitlements and liabilities from your plan.</span></div></li>
+            <li><div><strong>Invite the owners</strong><span>Single-use links; each owner sees their own lot.</span></div></li>
+            <li><div><strong>Follow the checklist</strong><span>Bank account, insurance, budget and fees, in order.</span></div></li>
+            <li><div><strong>Stay on track</strong><span>Reminders, and notices by email or print.</span></div></li>
         </ol>
     </div>
 </section>
 
-<section class="band" id="guides">
+<section class="band band-grey" id="guides">
     <div class="container">
         <span class="eyebrow">Guides</span>
-        <h2>Plain-English guides for self-managed OCs</h2>
-        <div class="grid">
-            <a class="card" style="text-decoration:none;color:inherit" href="/guides/self-managed-owners-corporation-victoria"><h3>How to run a self-managed OC in Victoria</h3><p>The whole job for a 3-lot owners corporation without a manager.</p></a>
-            <a class="card" style="text-decoration:none;color:inherit" href="/guides/owners-corporation-fee-notice-victoria"><h3>Fee notices and arrears</h3><p>The approved form, 28 days to pay, final fee notices, interest and VCAT.</p></a>
-            <a class="card" style="text-decoration:none;color:inherit" href="/guides/owners-corporation-agm-victoria"><h3>Running the AGM</h3><p>The 15-month rule, 14 days' notice, agenda, quorum, proxies and voting.</p></a>
-            <a class="card" style="text-decoration:none;color:inherit" href="/guides/owners-corporation-certificate-victoria"><h3>OC certificates on a sale</h3><p>10 business days, fee caps and what the certificate covers.</p></a>
-            <a class="card" style="text-decoration:none;color:inherit" href="/guides/two-lot-owners-corporation-victoria"><h3>Two-lot owners corporations</h3><p>What tier 5 is exempt from and what still applies.</p></a>
-        </div>
+        <h2>Plain-English guides</h2>
+        <ul class="guide-links">
+            <li><a href="/guides/self-managed-owners-corporation-victoria">Running a self-managed OC</a></li>
+            <li><a href="/guides/owners-corporation-fee-notice-victoria">Fee notices and arrears</a></li>
+            <li><a href="/guides/owners-corporation-agm-victoria">Running the AGM</a></li>
+            <li><a href="/guides/owners-corporation-certificate-victoria">OC certificates</a></li>
+            <li><a href="/guides/two-lot-owners-corporation-victoria">Two-lot OCs</a></li>
+        </ul>
     </div>
 </section>
 
-<section class="band band-grey" id="faq">
+<section class="band" id="faq">
     <div class="container">
-        <span class="eyebrow">Questions</span>
+        <span class="eyebrow">FAQ</span>
         <h2>Frequently asked questions</h2>
         <div class="faq">
-            <details open><summary>Can an owners corporation in Victoria manage itself without a manager?</summary><p>Yes. Only tier 1 owners corporations (more than 100 occupiable lots) must appoint a manager. A 3-lot owners corporation is tier 4 and may be run by its own lot owners, who must still meet the obligations of the Owners Corporations Act 2006 — for example holding an AGM, giving fee notices in the approved form, insuring the buildings and keeping a register.</p></details>
-            <details><summary>Which tier is a 3-lot owners corporation in Victoria?</summary><p>Tier 4. Tier 4 covers owners corporations with 3 to 9 occupiable lots; tier 5 covers two-lot subdivisions and services-only owners corporations, which are exempt from many obligations (Owners Corporations Act 2006 s 7 and 7A). Accessory lots such as car parks and storage are not counted.</p></details>
-            <details><summary>Does a small owners corporation have to hold an AGM?</summary><p>A tier 4 owners corporation (3 to 9 lots) must hold an annual general meeting, with no more than 15 months between AGMs (s 69), and must give each lot owner at least 14 days' written notice with the agenda, financial statements, proposed budget and the right to appoint a proxy (s 72). Two-lot owners corporations are exempt.</p></details>
-            <details><summary>How much does StrataFlow Portal cost?</summary><p>StrataFlow Portal is free for self-managed owners corporations: creating an OC, inviting the other owners and using the compliance tools costs nothing.</p></details>
-            <details><summary>Is StrataFlow Portal legal advice?</summary><p>No. It applies the Owners Corporations Act 2006 and Regulations 2018 to your owners corporation's records and gives general information with section references. For a dispute or an unusual situation, get professional advice or contact Consumer Affairs Victoria.</p></details>
-            <details><summary>Who can see an owners corporation's records in the portal?</summary><p>Office holders manage the records. Each lot owner joins with a single-use invitation link and sees the owners corporation's records and their own lot's details; other owners' contact details and other people's complaints stay private.</p></details>
+            <details open><summary>Can an owners corporation in Victoria run without a manager?</summary><p>Yes. Only tier 1 owners corporations (more than 100 lots) must appoint a manager. A 3-lot OC can be run by its owners, who must still meet the Owners Corporations Act 2006 — hold an AGM, give approved-form fee notices, insure the buildings and keep a register.</p></details>
+            <details><summary>Which tier is a 3-lot owners corporation?</summary><p>Tier 4, which covers 3 to 9 occupiable lots. Two-lot OCs are tier 5 and exempt from many obligations (s 7, s 7A). Car parks and storage lots don&#x27;t count.</p></details>
+            <details><summary>Does a small owners corporation need an AGM?</summary><p>Yes, if it has 3 or more lots: no more than 15 months apart (s 69), with at least 14 days&#x27; written notice including the agenda, financial statements, budget and proxy rights (s 72). Two-lot OCs are exempt.</p></details>
+            <details><summary>How much does StrataFlow Portal cost?</summary><p>Nothing. Creating an OC, inviting owners and using the compliance tools is free.</p></details>
+            <details><summary>Is it legal advice?</summary><p>No. It applies the Act and Regulations to your OC&#x27;s records, with section references. For disputes or unusual cases, get advice or contact Consumer Affairs Victoria.</p></details>
+            <details><summary>Who can see our records?</summary><p>Office holders manage the records. Each owner joins by a single-use invite and sees the OC&#x27;s records and their own lot — not other owners&#x27; contact details or complaints.</p></details>
         </div>
     </div>
 </section>
 
-<section class="band">
+<section class="band band-grey">
     <div class="container">
-        <h2>See it with a sample OC first.</h2>
-        <p class="sub">The demo is a 3-lot townhouse OC with a year of fees, an AGM, a ballot and an owner in arrears.</p>
+        <h2>Try it with a sample OC.</h2>
+        <p class="sub">A 3-lot townhouse OC with fees, an AGM, a ballot and an owner in arrears.</p>
         <div class="buttons">
             <a href="/oc/?demo=1" class="btn btn-primary">Try the demo</a>
-            <a href="/guides/self-managed-owners-corporation-victoria" class="btn btn-secondary">Read the guide</a>
+            <a href="/guides/" class="btn btn-secondary">Read the guides</a>
         </div>
     </div>
 </section>
