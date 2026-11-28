@@ -2,7 +2,7 @@
 import React, { useState } from 'react';
 import {
   totals, lotLabel, ownerNames, docs, currentInsurance, CERT_FEES, feeCapCents, addBusinessDays, addYears, STATUTORY,
-  fmtMoney, tierOf, TIER_DEFS, requirements, financialYear,
+  fmtMoney, tierOf, TIER_DEFS, requirements, financialYear, insuranceHealth,
 } from '../../oc-core/src/index.js';
 import { useOc } from './ctx.js';
 import { usableResolutions, resolutionOptions } from './resolutions.js';
@@ -57,6 +57,7 @@ function LotModal({ lot, onClose }) {
     name2: o2.name || '', email2: o2.email || '', consent: Boolean(o.emailNotices), consent2: Boolean(o2.emailNotices),
     agentName: lot?.agent?.name || '', agentEmail: lot?.agent?.email || '', noticeDelivery: lot?.noticeDelivery || 'owner', occupancy: lot?.occupancy || 'owner',
     sale: false, settlementDate: '', occupiable: lot ? lot.occupiable !== false : true,
+    opInsurer: lot?.ownPolicy?.insurer || '', opTo: lot?.ownPolicy?.to || '', opShared: Boolean(lot?.ownPolicy?.coversShared),
   });
   const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const submit = () => run('upsertLot', {
@@ -64,6 +65,7 @@ function LotModal({ lot, onClose }) {
     owners: [{ name: f.name, email: f.email, phone: f.phone, postalAddress: f.postalAddress, emailNotices: f.consent }, ...(f.name2 || f.email2 ? [{ name: f.name2, email: f.email2, postalAddress: f.postalAddress, emailNotices: f.consent2 }] : [])],
     agent: f.agentName ? { name: f.agentName, email: f.agentEmail } : null, noticeDelivery: f.noticeDelivery, occupancy: f.occupancy, occupiable: f.occupiable,
     ownershipChange: f.sale ? { settlementDate: f.settlementDate } : undefined,
+    ownPolicy: f.opInsurer || f.opTo ? { insurer: f.opInsurer, to: f.opTo || undefined, coversShared: f.opShared } : null,
   });
   return (
     <FormModal title={lot ? `Lot ${lot.number}` : 'Add lot'} wide onClose={onClose} onSubmit={submit}>
@@ -84,6 +86,10 @@ function LotModal({ lot, onClose }) {
       <Field label="Send fee notices to"><Select value={f.noticeDelivery} onChange={s('noticeDelivery')} options={[['owner', 'Owner'], ['agent', 'Agent (if the owner authorised it)']]} /></Field>
       <Field label="Occupied by"><Select value={f.occupancy} onChange={s('occupancy')} options={[['owner', 'Owner'], ['tenant', 'Tenant'], ['vacant', 'Vacant']]} /></Field>
       <div className="field-wide"><Check checked={!f.occupiable} onChange={(v) => s('occupiable')(!v)} label="Accessory lot (car space or storage — not counted for the OC's tier, s 7)" /></div>
+      <p className="field-wide muted small" style={{ marginTop: 8 }}><strong>Owner's own building insurance</strong> — record it where each owner insures their own lot (two-lot OCs, or by resolution under s 61A / s 63). Used by the insurance health check.</p>
+      <Field label="Owner's insurer"><Input value={f.opInsurer} onChange={s('opInsurer')} /></Field>
+      <Field label="Policy expiry"><Input type="date" value={f.opTo} onChange={s('opTo')} /></Field>
+      <div className="field-wide"><Check checked={f.opShared} onChange={s('opShared')} label="Insurer confirmed it covers shared walls, driveways and any common property" /></div>
       {lot && <div className="field-wide"><Check checked={f.sale} onChange={s('sale')} label="This is a change of owner (sale) — keep the previous owner in the lot history" />
         {f.sale && <Field label="Settlement date (from the Notice of Acquisition)"><Input type="date" value={f.settlementDate} onChange={s('settlementDate')} /></Field>}</div>}
     </FormModal>
@@ -145,6 +151,7 @@ export function InsurancePage() {
       <PageHeader title="Insurance" sub={<>Reinstatement & replacement <Ref>s 59</Ref> · public liability ≥ $20m <Ref>s 60</Ref> · valuation every 5 years <Ref>s 65</Ref></>}
         actions={isAdmin(role) && <><Button onClick={() => setVal({ date: today, valuer: '', amount: '' })}>Add valuation</Button><Button kind="primary" onClick={() => setEdit({ kind: 'building' })}>Add policy</Button></>} />
       {t5 && <div className="callout">Two-lot OCs are exempt from compulsory OC insurance <Ref>s 7A</Ref>, but shared structures should still be insured — confirm each owner's policy covers them.</div>}
+      {isAdmin(role) && <HealthCard checks={insuranceHealth(oc, today)} />}
       <div className="stats">
         <div className="stat"><div className="stat-l">Building cover</div><div className="stat-v">{b ? fmtMoney(b.sumInsuredCents) : '—'}</div><div className="stat-s">{b ? <>to <D d={b.to} /> · {b.insurer}</> : 'No current policy'}</div></div>
         <div className={`stat ${pl && pl.sumInsuredCents < STATUTORY.publicLiabilityMinCents ? 'stat-red' : ''}`}><div className="stat-l">Public liability</div><div className="stat-v">{pl ? fmtMoney(pl.sumInsuredCents) : '—'}</div><div className="stat-s">{pl ? <>to <D d={pl.to} /></> : 'No current policy'}</div></div>
@@ -172,10 +179,27 @@ export function InsurancePage() {
   );
 }
 
+function HealthCard({ checks }) {
+  if (!checks.length) return null;
+  const bad = checks.filter((c) => c.ok === false).length;
+  return (
+    <Card title={<>Insurance health check {bad ? <Badge status="overdue">{bad} to fix</Badge> : <Badge status="passed">All good</Badge>}</>}>
+      <ul className="health">{checks.map((c, i) => (
+        <li key={i} className={c.ok === true ? 'ok' : c.ok === false ? 'bad' : 'unk'}>
+          <span aria-hidden="true">{c.ok === true ? '✓' : c.ok === false ? '!' : '?'}</span>
+          <div><strong>{c.label}</strong><div className="muted small">{c.detail}{c.ref ? <> · <Ref>{c.ref}</Ref></> : null}</div></div>
+          <span className="sr-only">{c.ok === true ? 'OK' : c.ok === false ? 'Needs attention' : 'Unknown'}</span>
+        </li>))}
+      </ul>
+      <p className="muted small">The most common gap in small OCs: each owner assumes someone else insured the shared parts.</p>
+    </Card>
+  );
+}
+
 function PolicyModal({ p, onClose }) {
   const { run, today } = useOc();
   const cents = (c) => (c ? (c / 100).toFixed(2) : '');
-  const [f, setF] = useState({ id: p.id, kind: p.kind || 'building', insurer: p.insurer || '', policyNo: p.policyNo || '', broker: p.broker || '', from: p.from || today, to: p.to || addYears(today, 1), sumInsured: cents(p.sumInsuredCents), premium: cents(p.premiumCents), premiumDue: p.premiumDue || '', premiumPaidDate: p.premiumPaidDate || '', excess: cents(p.excessCents), acknowledgeBelowMinimum: false, coversAllLots: Boolean(p.coversAllLots), buildingsCovered: p.buildingsCovered || '', publicLiability: cents(p.publicLiabilityCents) });
+  const [f, setF] = useState({ id: p.id, kind: p.kind || 'building', insurer: p.insurer || '', policyNo: p.policyNo || '', broker: p.broker || '', from: p.from || today, to: p.to || addYears(today, 1), sumInsured: cents(p.sumInsuredCents), premium: cents(p.premiumCents), premiumDue: p.premiumDue || '', premiumPaidDate: p.premiumPaidDate || '', excess: cents(p.excessCents), acknowledgeBelowMinimum: false, coversAllLots: Boolean(p.coversAllLots), buildingsCovered: p.buildingsCovered || '', publicLiability: cents(p.publicLiabilityCents), insuredName: p.insuredName || '' });
   const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   return (
     <FormModal title={p.id ? 'Edit policy' : 'Add policy'} wide onClose={onClose} onSubmit={() => run('upsertInsurance', f)}>
@@ -190,6 +214,7 @@ function PolicyModal({ p, onClose }) {
       <Field label="Premium due"><Input type="date" value={f.premiumDue} onChange={s('premiumDue')} /></Field>
       <Field label="Premium last paid"><Input type="date" value={f.premiumPaidDate} onChange={s('premiumPaidDate')} /></Field>
       <Field label="Excess ($)"><Input value={f.excess} onChange={s('excess')} inputMode="decimal" /></Field>
+      {f.kind === 'building' && <Field label="Insured name (from the policy schedule)" wide hint="Should be the owners corporation, e.g. “Owners Corporation 1 PS812345X”"><Input value={f.insuredName} onChange={s('insuredName')} /></Field>}
       {f.kind === 'building' && <Field label="Buildings covered" wide hint="Shown on OC certificates, e.g. “3 townhouses and the carport at 14 Wattle Grove”"><Input value={f.buildingsCovered} onChange={s('buildingsCovered')} /></Field>}
       {f.kind === 'building' && <Field label="Public liability in this policy ($)" hint="If the same policy also includes public liability"><Input value={f.publicLiability} onChange={s('publicLiability')} inputMode="decimal" /></Field>}
       {f.kind === 'building' && <div className="field-wide"><Check checked={f.coversAllLots} onChange={s('coversAllLots')} label="Policy covers all lots on the plan (required for multi-level plans, s 61)" /></div>}

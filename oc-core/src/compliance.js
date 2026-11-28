@@ -43,6 +43,7 @@ export function buildObligations(oc, today = todayIso()) {
       ...o,
       status: o.status || (o.required === false && !o.due ? 'info' : statusFor(o.due, today, done)),
       completion: completed(o.key) || null,
+      assignedLotId: oc.assignments?.[o.key]?.lotId || null,
     });
   };
 
@@ -416,6 +417,36 @@ export function buildObligations(oc, today = todayIso()) {
     });
   }
 
+  // ---------------------------------------------------------------- approval requests (model rules 4.1–4.3, 5.2)
+  for (const a of (oc.approvals || []).filter((x) => x.status === 'pending')) {
+    push({
+      key: `approval-${a.id}`,
+      title: `Decide ${lotLabel(oc, a.lotId)}'s request: ${a.description.slice(0, 60)}${a.description.length > 60 ? '…' : ''}`,
+      category: 'Rules',
+      ref: 'Model rules 4.3, 5.2',
+      why: 'Changes to common property or the outside of a lot need the OC’s written approval. Approval cannot be unreasonably withheld, but reasonable conditions can be set.',
+      how: 'Rules → Approval requests → approve (with any conditions) or refuse with reasons. The decision is kept on record.',
+      due: addDays(a.requestedAt, 28),
+      required: false,
+      route: 'rules',
+    });
+  }
+
+  // ---------------------------------------------------------------- deadlock (evenly split votes)
+  const split = oc.motions.filter((m) => m.tally && m.tally.for > 0 && m.tally.for === m.tally.against && m.decidedAt && m.decidedAt >= addDays(today, -365));
+  if (split.length || (tier === 5 && oc.lots.length === 2)) {
+    push({
+      key: 'deadlock-guide',
+      title: split.length ? `Split vote on “${split[0].title}” — how to move forward` : 'If the two owners disagree',
+      category: 'Decisions',
+      ref: cite('s152'),
+      why: split.length ? 'The votes were evenly split, so the motion did not pass.' : 'With two lots, any decision that needs both owners can stall if you disagree.',
+      how: 'Talk it through and record any agreement in writing (a unanimous ballot works well). If you still can’t agree: use the dispute process in the rules, then free help from the Dispute Settlement Centre of Victoria, and VCAT as the last step (Part 11).',
+      required: false,
+      route: 'disputes',
+    });
+  }
+
   // ---------------------------------------------------------------- owner credits
   for (const lot of oc.lots) {
     const credit = lotCreditCents(oc, lot.id);
@@ -649,4 +680,45 @@ export function esmStatus(oc, today = todayIso()) {
     items,
     overdueItems: items.filter((it) => it.due <= addDays(today, 30)),
   };
+}
+
+/**
+ * Insurance health check: the gaps that most often catch small OCs out.
+ * Returns [{ ok, label, detail, ref }] — ok: true | false | null (not applicable / unknown).
+ */
+export function insuranceHealth(oc, today = todayIso()) {
+  const tier = tierOf(oc);
+  const checks = [];
+  const add = (ok, label, detail, ref) => checks.push({ ok, label, detail, ref });
+  const ins = insuranceRequirements(oc);
+  const building = currentInsurance(oc, 'building', today);
+  const pl = currentInsurance(oc, 'public_liability', today);
+  const plCents = pl ? pl.sumInsuredCents : (building?.publicLiabilityCents || 0);
+  const lotsInsureThemselves = tier === 5 || !ins.building;
+  if (ins.building) {
+    add(Boolean(building), 'Building insurance in place', building ? `${building.insurer}, to ${building.to}` : 'No current building policy is recorded.', cite('s59'));
+    if (building) {
+      const nameOk = !building.insuredName || /owners?\s*corp|\boc\b|plan|ps\d/i.test(building.insuredName);
+      add(building.insuredName ? nameOk : null, 'Policy is in the owners corporation’s name', building.insuredName ? `Insured: ${building.insuredName}` : 'Add the insured name from the schedule to check it.', cite('s59'));
+      add(daysBetween(today, building.to) > 30, 'Renewal is more than 30 days away', `Renews ${building.to}`, cite('s59'));
+      if (oc.profile.multiLevel) add(Boolean(building.coversAllLots), 'Covers all lots (multi-level plan)', 'A building above or below another lot or common property must be insured for all lots.', cite('s61'));
+    }
+  }
+  if (ins.publicLiability) {
+    add(plCents >= STATUTORY.publicLiabilityMinCents, 'Public liability of at least $20 million', plCents ? `Cover: ${fmtMoney(plCents)}` : 'No public liability cover recorded.', cite('s60'));
+  }
+  if (tier !== 5 && ins.building) {
+    const v = [...oc.valuations].sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+    add(Boolean(v && addYears(v.date, STATUTORY.valuationYears) > today), 'Valuation within the last 5 years', v ? `Last valuation ${v.date}` : 'No valuation recorded.', cite('s65'));
+  }
+  if (lotsInsureThemselves) {
+    for (const lot of oc.lots) {
+      const op = lot.ownPolicy;
+      const current = op && op.to && op.to >= today;
+      add(current ? Boolean(op.coversShared) : false, `${lotLabel(oc, lot.id)}: own building policy covers shared parts`,
+        !op ? 'No policy recorded for this lot — ask the owner for their insurer and expiry date.' : !current ? `Policy expired ${op.to || ''}.` : op.coversShared ? `${op.insurer}, to ${op.to}` : 'Confirm with the insurer that shared walls, driveways and any common property are covered.',
+        tier === 5 ? cite('s7A') : 'Own insurance');
+    }
+  }
+  return checks;
 }

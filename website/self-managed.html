@@ -211,6 +211,13 @@
         summary { cursor: pointer; font-weight: 600; }
         details p { color: var(--muted); margin-top: 8px; }
 
+        .pains { display: grid; gap: 12px; margin-top: 32px; grid-template-columns: 1fr; }
+        @media (min-width: 720px) { .pains { grid-template-columns: repeat(2, 1fr); } }
+        @media (min-width: 1000px) { .pains { grid-template-columns: repeat(3, 1fr); } }
+        .pain { background: var(--white); border-radius: 16px; padding: 18px 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.045); }
+        .pain strong { display: block; font-size: 17px; margin-bottom: 4px; }
+        .pain p { color: var(--muted); font-size: 15px; }
+
         /* hero illustration (HTML/CSS, decorative) */
         .ill { position: relative; padding: 28px 18px 36px; }
         .ill-card { background: var(--white); border-radius: 18px; box-shadow: 0 18px 48px rgba(17,20,24,0.12), 0 2px 6px rgba(17,20,24,0.05); border: 1px solid var(--hair); padding: 18px; max-width: 460px; margin: 0 auto; }
@@ -321,7 +328,7 @@
             <a href="/oc/?demo=1" class="btn btn-primary">Try the 3-lot demo</a>
             <a href="/oc/" class="btn btn-secondary">Create your OC — free</a>
         </div>
-        <p class="fine">No account needed for the demo.</p>
+        <p class="fine">Free — no manager fees. No account needed for the demo.</p>
         </div>
         <div class="ill" aria-hidden="true">
             <div class="ill-card">
@@ -333,6 +340,21 @@
             </div>
             <div class="ill-chip c1"><small>Fees collected</small><b>2 of 3 lots</b><span class="bar"><i></i></span></div>
             <div class="ill-chip c2"><span class="ill-ok">✓</span><div><small>Ballot closed</small><b>Passed · 3 of 3 lots</b></div></div>
+        </div>
+    </div>
+</section>
+
+<section class="band band-grey" id="problems">
+    <div class="container">
+        <span class="eyebrow">Sound familiar?</span>
+        <h2>The usual headaches of a small OC, sorted.</h2>
+        <div class="pains">
+            <div class="pain"><strong>“I’m the only one doing it.”</strong><p>Give each owner their own to-dos. Everyone sees what’s done.</p></div>
+            <div class="pain"><strong>“What actually applies to us?”</strong><p>Worked out from your lot count — two-lot OCs only see what applies.</p></div>
+            <div class="pain"><strong>“I thought you’d insured it.”</strong><p>An insurance health check shows who holds which cover, and when it ends.</p></div>
+            <div class="pain"><strong>“Chasing a neighbour is awkward.”</strong><p>Approved-form fee notices and reminders do the chasing for you.</p></div>
+            <div class="pain"><strong>“We can’t agree.”</strong><p>Written approvals for changes, and a clear path when votes split.</p></div>
+            <div class="pain"><strong>“We’re selling — they want a certificate.”</strong><p>The s 151 OC certificate, ready in minutes.</p></div>
         </div>
     </div>
 </section>

@@ -63,7 +63,9 @@ export function emptyOc({ id = newId('oc'), now = new Date().toISOString() } = {
     contracts: [],
     ordersNotices: [],
     disputes: [],
-    credits: [], // fees paid in advance / overpayments: { id, lotId, date, amountCents, ref, applied: [{ levyId, paymentId, amountCents, at }], refunded: [{ at, amountCents }] }
+    credits: [],
+    approvals: [], // owner requests for approval of alterations / use of common property (model rules 4.1–4.3, 5.2): { id, lotId, kind, description, status, ... }
+    assignments: {}, // obligation key -> { lotId, at } — shares the work between owners // fees paid in advance / overpayments: { id, lotId, date, amountCents, ref, applied: [{ levyId, paymentId, amountCents, at }], refunded: [{ at, amountCents }] }
     rulesChanges: [], // s 138–142: { id, title, change, consolidated, status: proposed|passed|lodged|recorded, ... }
     esm: { buildingClass: '', builtBefore1994: false, anniversary: '', items: [], reports: [] }, // Building Regulations 2018 Pt 15
     certificates: [],

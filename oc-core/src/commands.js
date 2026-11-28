@@ -18,13 +18,13 @@ import { planLevyRun, materialiseLevyRun, outstandingCents, levyStatus, inArrear
 import { tally, quorum, inForce, satisfiesType, inArrearsForVote } from './voting.js';
 
 // Commands any member (lot owner) may run — always as their own lot. Everything else needs 'admin'.
-const OWNER_COMMANDS = new Set(['castVote', 'reportMaintenance', 'raiseDispute', 'addRepairPhoto']);
+const OWNER_COMMANDS = new Set(['castVote', 'reportMaintenance', 'raiseDispute', 'addRepairPhoto', 'requestApproval', 'completeObligation']);
 
 // Size limits keep one member from growing the OC document without bound.
 export const LIMITS = {
   lots: 120, members: 200, budgets: 50, levies: 6000, transactions: 8000, meetings: 300, motions: 1000, proxies: 500,
   insurance: 300, valuations: 100, maintenance: 1500, contracts: 300, ordersNotices: 300, disputes: 500,
-  certificates: 1000, documents: 3000, tasks: 500, emailLog: 600, rulesChanges: 100, credits: 500,
+  certificates: 1000, documents: 3000, tasks: 500, emailLog: 600, rulesChanges: 100, credits: 500, approvals: 500,
 };
 
 export const MOTION_CATEGORIES = ['budget', 'expenditure', 'levy', 'interest', 'officers', 'rules', 'insurance', 'legal', 'general'];
@@ -198,6 +198,8 @@ const handlers = {
       noticeDelivery: ['owner', 'agent'].includes(p.noticeDelivery) ? p.noticeDelivery : 'owner',
       occupancy: ['owner', 'tenant', 'vacant'].includes(p.occupancy) ? p.occupancy : 'owner',
       notes: str(p.notes, 1000),
+      // The owner's own building policy, where lots insure themselves (tier 5, s 61A or s 63).
+      ownPolicy: p.ownPolicy && (p.ownPolicy.insurer || p.ownPolicy.to) ? { insurer: str(p.ownPolicy.insurer, 120), to: optDate(p.ownPolicy.to, 'Owner policy expiry'), coversShared: Boolean(p.ownPolicy.coversShared) } : null,
     };
     if (p.id) {
       const lot = find(oc.lots, p.id, 'Lot');
@@ -756,6 +758,7 @@ const handlers = {
       excessCents: money(p.excess, 'Excess'), certificateDocId: p.certificateDocId || null, notes: str(p.notes, 500),
       coversAllLots: Boolean(p.coversAllLots),
       buildingsCovered: str(p.buildingsCovered, 200), // reg 16(f)(iv)
+      insuredName: str(p.insuredName, 160), // should be the owners corporation
       publicLiabilityCents: p.publicLiability ? money(p.publicLiability, 'Public liability amount') : 0, // combined policies
     };
     assert(data.to > data.from, 'Policy end must be after its start');
@@ -1099,6 +1102,7 @@ const handlers = {
   completeObligation(oc, p, ctx) {
     const key = str(p.key, 200);
     assert(/^[\w.:-]{1,200}$/.test(key) && !['__proto__', 'constructor', 'prototype'].includes(key), 'Invalid obligation key');
+    if (ctx.role !== 'admin') assert(ctx.lotId && oc.assignments?.[key]?.lotId === ctx.lotId, 'Only the owner this task is assigned to (or an office holder) can mark it done');
     assert(str(p.note), 'Add a short note of what was done (evidence for the record)');
     oc.completions[key] = { at: ctx.today, by: ctx.actor?.userId || '', note: str(p.note, 500), documentId: p.documentId || null };
     return { summary: `Marked done: ${str(p.title, 200) || key}` };
@@ -1109,6 +1113,48 @@ const handlers = {
     assert(Object.hasOwn(oc.completions, key), 'Not marked done');
     delete oc.completions[key];
     return { summary: `Reopened: ${key}` };
+  },
+
+  /** Share the work: give a to-do to a lot owner (or clear it). */
+  assignObligation(oc, p, ctx) {
+    const key = str(p.key, 200);
+    assert(/^[\w.:-]{1,200}$/.test(key) && !['__proto__', 'constructor', 'prototype'].includes(key), 'Invalid obligation key');
+    oc.assignments = oc.assignments || {};
+    if (!p.lotId) { delete oc.assignments[key]; return { summary: 'Unassigned a to-do' }; }
+    const lot = find(oc.lots, p.lotId, 'Lot');
+    oc.assignments[key] = { lotId: lot.id, at: ctx.today };
+    assert(Object.keys(oc.assignments).length <= 500, 'Too many assignments');
+    return { summary: `Assigned “${str(p.title, 120) || key}” to ${lotLabel(oc, lot.id)}` };
+  },
+
+  /**
+   * Model rules 4.1(2), 4.3 and 5.2: many changes need the OC's *written* approval
+   * (altering common property, the outside of a lot, using common property as a garden).
+   */
+  requestApproval(oc, p, ctx) {
+    const kind = ['external_change', 'common_property_alteration', 'common_property_use', 'other'].includes(p.kind) ? p.kind : 'other';
+    const a = {
+      id: newId('apr'), lotId: actingLot(oc, ctx, p.lotId), kind, description: str(p.description, 2000), location: str(p.location, 160),
+      requestedAt: ctx.today, requestedBy: ctx.actor?.userId || '', status: 'pending', conditions: '', reasons: '', decidedAt: '',
+    };
+    assert(a.lotId, 'Which lot is the request for?');
+    assert(a.description, 'Describe what you would like to do');
+    if (ctx.role !== 'admin') assert(oc.approvals.filter((x) => x.requestedBy === a.requestedBy && x.requestedAt === ctx.today).length < 5, 'Too many requests today');
+    oc.approvals.push(a);
+    return { summary: `Approval requested by ${lotLabel(oc, a.lotId)}`, id: a.id };
+  },
+
+  decideApproval(oc, p, ctx) {
+    const a = find(oc.approvals, p.id, 'Approval request');
+    assert(a.status === 'pending', 'This request has already been decided');
+    assert(['approved', 'refused'].includes(p.decision), 'Approve or refuse the request');
+    if (p.decision === 'refused') assert(str(p.reasons), 'Give the reasons — approval cannot be unreasonably withheld (model rule 5.2(2))');
+    a.status = p.decision;
+    a.conditions = p.decision === 'approved' ? str(p.conditions, 1000) : '';
+    a.reasons = str(p.reasons, 1000);
+    a.decidedAt = optDate(p.date, 'Decision date') || ctx.today;
+    if (p.resolutionId) a.resolutionId = find(oc.motions, p.resolutionId, 'Resolution').id;
+    return { summary: `${p.decision === 'approved' ? 'Approved' : 'Refused'} the request from ${lotLabel(oc, a.lotId)}` };
   },
 
   addTask(oc, p, ctx) {

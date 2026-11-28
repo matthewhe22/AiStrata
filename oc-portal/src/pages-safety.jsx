@@ -1,6 +1,6 @@
 // Rules (s 138–142) and essential safety measures (Building Regulations 2018 Pt 15).
 import React, { useState } from 'react';
-import { docs, esmStatus, tierOf, addDays } from '../../oc-core/src/index.js';
+import { docs, esmStatus, tierOf, addDays, lotLabel } from '../../oc-core/src/index.js';
 import { useOc } from './ctx.js';
 import { usableResolutions, resolutionOptions } from './resolutions.js';
 import { Button, Card, PageHeader, Badge, D, Table, Empty, FormModal, Field, Input, Select, Textarea, Check, openDocument, Ref } from './ui.jsx';
@@ -23,6 +23,7 @@ export function RulesPage() {
           : <>This OC uses the <strong>model rules</strong> in Schedule 2 of the Owners Corporations Regulations 2018. They cover health and safety, common property, lots and appearance, behaviour, and dispute resolution.</>}
         {tierOf(oc) === 5 && <> A special resolution in a two-lot OC needs both lots to agree <Ref>s 7A</Ref>.</>}
       </div>
+      <ApprovalRequests />
       {list.length === 0 && <Empty title="No rules changes">Common changes in small OCs: pets, parking on common property, bins, and short-stay letting. Draft the rule, put it to a special resolution, then lodge the certified rules.</Empty>}
       {list.map((r) => {
         const [tone, text] = RULE_STATUS[r.status] || ['draft', r.status];
@@ -90,6 +91,71 @@ function DateModal({ title, submit, onClose, withRef, withEffective }) {
       <Field label="Date"><Input type="date" value={f.date} onChange={s('date')} /></Field>
       {withRef && <Field label="Dealing / reference number"><Input value={f.ref} onChange={s('ref')} /></Field>}
       {withEffective && <Field label="In force from (if later)" hint="Leave blank if the rules start when recorded"><Input type="date" value={f.effectiveFrom} onChange={s('effectiveFrom')} /></Field>}
+    </FormModal>
+  );
+}
+
+// ============================================================ Approval requests (model rules 4.1–4.3, 5.2)
+const KIND_LABEL = { external_change: 'Change to the outside of my lot', common_property_alteration: 'Alteration to common property', common_property_use: 'Use of common property (e.g. a garden)', other: 'Something else' };
+const APPROVAL_TONE = { pending: ['due_soon', 'Waiting for decision'], approved: ['passed', 'Approved'], refused: ['overdue', 'Refused'] };
+
+function ApprovalRequests() {
+  const { oc, role } = useOc();
+  const admin = role === 'admin';
+  const [modal, setModal] = useState(null);
+  const list = [...(oc.approvals || [])].reverse();
+  return (
+    <Card title="Approval requests" action={<Button size="sm" kind="primary" onClick={() => setModal({ kind: 'request' })}>Ask for approval</Button>}>
+      <p className="muted small">Changing the outside of a lot, altering common property or using it as a garden needs the OC’s <strong>written</strong> approval (model rules 4.1, 4.3, 5.2). Approval can’t be unreasonably withheld; conditions can be set.</p>
+      {list.length === 0 ? <p className="muted">No requests yet.</p> : (
+        <ul className="facts">{list.map((a) => {
+          const [tone, label] = APPROVAL_TONE[a.status];
+          return (
+            <li key={a.id} className="row between wrap" style={{ gap: 8 }}>
+              <div style={{ flex: 1, minWidth: 220 }}>
+                <strong>{lotLabel(oc, a.lotId)}</strong> · {KIND_LABEL[a.kind]}<div>{a.description}</div>
+                <div className="muted small">Requested <D d={a.requestedAt} />{a.decidedAt ? <> · decided <D d={a.decidedAt} /></> : ''}{a.conditions ? ` · Conditions: ${a.conditions}` : ''}{a.reasons ? ` · Reasons: ${a.reasons}` : ''}</div>
+              </div>
+              <span className="row" style={{ gap: 6 }}>
+                <Badge status={tone}>{label}</Badge>
+                {admin && a.status === 'pending' && <Button size="sm" kind="primary" onClick={() => setModal({ kind: 'decide', a })}>Decide</Button>}
+                {a.status !== 'pending' && (admin || a.mine) && <Button size="sm" onClick={() => openDocument(docs.approvalDecisionDoc(oc, a.id), 'approval')}>Letter</Button>}
+              </span>
+            </li>);
+        })}</ul>)}
+      {modal?.kind === 'request' && <RequestApproval onClose={() => setModal(null)} />}
+      {modal?.kind === 'decide' && <DecideApproval a={modal.a} onClose={() => setModal(null)} />}
+    </Card>
+  );
+}
+
+function RequestApproval({ onClose }) {
+  const { oc, run, lotId, role } = useOc();
+  const [f, setF] = useState({ kind: 'external_change', description: '', location: '', lotId: lotId || oc.lots[0]?.id });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <FormModal title="Ask the OC for approval" onClose={onClose} submitLabel="Send request" onSubmit={() => run('requestApproval', f)}>
+      {role === 'admin' && <Field label="For lot"><Select value={f.lotId} onChange={s('lotId')} options={oc.lots.map((l) => [l.id, lotLabel(oc, l.id)])} /></Field>}
+      <Field label="What kind of change"><Select value={f.kind} onChange={s('kind')} options={Object.entries(KIND_LABEL)} /></Field>
+      <Field label="Where (optional)"><Input value={f.location} onChange={s('location')} placeholder="e.g. rear fence, driveway" /></Field>
+      <Field label="What you would like to do" wide><Textarea value={f.description} onChange={s('description')} rows={4} placeholder="e.g. Install solar panels on the roof of Lot 2, flat-mounted, by a licensed installer" /></Field>
+    </FormModal>
+  );
+}
+
+function DecideApproval({ a, onClose }) {
+  const { run, today } = useOc();
+  const [f, setF] = useState({ id: a.id, decision: 'approved', conditions: '', reasons: '', date: today });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <FormModal title="Decide the request" onClose={onClose} submitLabel="Record decision" onSubmit={() => run('decideApproval', f)}>
+      <p className="field-wide">{a.description}</p>
+      <Field label="Decision"><Select value={f.decision} onChange={s('decision')} options={[['approved', 'Approve'], ['refused', 'Refuse']]} /></Field>
+      <Field label="Date"><Input type="date" value={f.date} onChange={s('date')} /></Field>
+      {f.decision === 'approved'
+        ? <Field label="Conditions (optional)" wide><Textarea value={f.conditions} onChange={s('conditions')} rows={3} placeholder="e.g. colour to match the building; licensed installer" /></Field>
+        : <Field label="Reasons" wide hint="Approval can't be unreasonably withheld (model rule 5.2(2))"><Textarea value={f.reasons} onChange={s('reasons')} rows={3} /></Field>}
+      <p className="field-wide muted small">The decision is kept on record, and you can print it as a letter for the owner.</p>
     </FormModal>
   );
 }
