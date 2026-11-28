@@ -211,6 +211,31 @@
         summary { cursor: pointer; font-weight: 600; }
         details p { color: var(--muted); margin-top: 8px; }
 
+        /* enquiry dialog */
+        .btn-ghost { color: var(--ink-2); border: 1px solid var(--hair); background: var(--white); cursor: pointer; font-family: inherit; }
+        .btn-ghost:hover { border-color: var(--primary); color: var(--primary); }
+        dialog.enquiry { margin: auto; overflow: auto; border: 0; border-radius: 18px; padding: 0; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); box-shadow: 0 18px 48px rgba(0,0,0,0.18); color: var(--ink); }
+        dialog.enquiry::backdrop { background: rgba(17,20,24,0.45); }
+        .enq-h { display: flex; justify-content: space-between; align-items: center; padding: 20px 22px 6px; }
+        .enq-h h2 { font-size: 22px; margin: 0; }
+        .enq-x { border: 0; background: none; font-size: 26px; line-height: 1; cursor: pointer; color: var(--muted); padding: 4px 8px; border-radius: 8px; }
+        .enq-b { padding: 4px 22px 22px; }
+        .enq-b p.intro { color: var(--muted); font-size: 15px; margin-bottom: 14px; }
+        .enq-f label { display: block; font-size: 14px; font-weight: 600; margin: 12px 0 4px; }
+        .enq-f label span { font-weight: 400; color: var(--faint); }
+        .enq-f input, .enq-f textarea { width: 100%; font: inherit; font-size: 16px; padding: 10px 12px; border: 1px solid rgba(0,0,0,0.18); border-radius: 10px; background: var(--white); color: var(--ink); }
+        .enq-f input:focus, .enq-f textarea:focus { outline: 2px solid var(--primary); outline-offset: 1px; border-color: var(--primary); }
+        .enq-f [aria-invalid="true"] { border-color: #B42318; }
+        .enq-f textarea { min-height: 120px; resize: vertical; }
+        .enq-row { display: grid; grid-template-columns: 1fr; gap: 0 12px; }
+        @media (min-width: 520px) { .enq-row { grid-template-columns: 1fr 1fr; } }
+        .enq-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+        .enq-actions { display: flex; gap: 10px; align-items: center; margin-top: 18px; flex-wrap: wrap; }
+        .enq-status { margin-top: 14px; font-size: 14px; border-radius: 10px; padding: 10px 12px; display: none; }
+        .enq-status.ok { display: block; background: #ECFDF3; color: #05603A; }
+        .enq-status.err { display: block; background: #FEF3F2; color: #B42318; }
+        .enq-note { font-size: 12px; color: var(--faint); margin-top: 12px; }
+
         footer { border-top: 1px solid var(--hair); padding: 28px 0; font-size: 13px; color: var(--faint); }
         footer .row { display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between; }
         footer a { color: var(--muted); text-decoration: none; }
@@ -227,6 +252,7 @@
             <a href="#facts" class="hide-sm">Key rules</a>
             <a href="/guides/" class="hide-sm">Guides</a>
             <a href="#faq" class="hide-sm">FAQ</a>
+            <button type="button" class="btn btn-ghost btn-sm" data-enquire>Enquire</button>
             <a href="/oc/" class="btn btn-primary btn-sm">Open the portal</a>
         </div>
     </div>
@@ -333,6 +359,7 @@
         <div class="buttons">
             <a href="/oc/?demo=1" class="btn btn-primary">Try the demo</a>
             <a href="/guides/" class="btn btn-secondary">Read the guides</a>
+            <button type="button" class="btn btn-ghost" data-enquire>Ask a question</button>
         </div>
     </div>
 </section>
@@ -345,5 +372,86 @@
         <span><a href="/">Home</a> · <a href="/guides/">Guides</a> · <a href="/login.html">Member login</a> · <a href="https://www.consumer.vic.gov.au/housing/owners-corporations" rel="noopener">Consumer Affairs Victoria</a></span>
     </div>
 </footer>
+<dialog class="enquiry" id="enquiry" aria-labelledby="enq-title">
+    <div class="enq-h">
+        <h2 id="enq-title">Send an enquiry</h2>
+        <button type="button" class="enq-x" aria-label="Close" data-close>×</button>
+    </div>
+    <div class="enq-b">
+        <p class="intro">Questions about StrataFlow Portal or your owners corporation? We reply within one business day.</p>
+        <form class="enq-f" id="enq-form" novalidate>
+            <div class="enq-row">
+                <div><label for="enq-name">Name</label><input id="enq-name" name="name" autocomplete="name" required maxlength="200"></div>
+                <div><label for="enq-email">Email</label><input id="enq-email" name="email" type="email" autocomplete="email" required maxlength="320"></div>
+            </div>
+            <div class="enq-row">
+                <div><label for="enq-phone">Phone <span>(optional)</span></label><input id="enq-phone" name="phone" type="tel" autocomplete="tel" maxlength="60"></div>
+                <div><label for="enq-oc">Your OC <span>(optional)</span></label><input id="enq-oc" name="company" placeholder="e.g. 3 lots, Box Hill" maxlength="200"></div>
+            </div>
+            <label for="enq-msg">Message</label>
+            <textarea id="enq-msg" name="message" required maxlength="5000"></textarea>
+            <div class="enq-hp" aria-hidden="true"><label for="enq-bf">Leave empty</label><input id="enq-bf" name="bot-field" tabindex="-1" autocomplete="off"></div>
+            <div class="enq-actions">
+                <button type="submit" class="btn btn-primary" id="enq-send">Send enquiry</button>
+                <button type="button" class="btn btn-secondary" data-close>Cancel</button>
+            </div>
+            <div class="enq-status" id="enq-status" role="status" aria-live="polite"></div>
+            <p class="enq-note">We use your details only to reply to you.</p>
+        </form>
+    </div>
+</dialog>
+<script>
+(function () {
+  // Delivered by the strataflow-form Worker (Cloudflare Email Routing), as for the home page contact form.
+  var ENDPOINT = 'https://strataflow-form.strataflow.workers.dev/api/contact';
+  var dlg = document.getElementById('enquiry');
+  var form = document.getElementById('enq-form');
+  var status = document.getElementById('enq-status');
+  var send = document.getElementById('enq-send');
+  var opener = null;
+  function open(e) {
+    opener = e && e.currentTarget;
+    status.className = 'enq-status'; status.textContent = '';
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+    document.getElementById('enq-name').focus();
+  }
+  function close() { if (dlg.close) dlg.close(); else dlg.removeAttribute('open'); }
+  dlg.addEventListener('close', function () { if (opener) opener.focus(); });
+  dlg.addEventListener('click', function (e) { if (e.target === dlg) close(); });
+  document.querySelectorAll('[data-enquire]').forEach(function (b) { b.addEventListener('click', open); });
+  dlg.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', close); });
+  if (location.hash === '#enquire') open();
+
+  form.addEventListener('input', function (e) { if (e.target.hasAttribute('aria-invalid')) e.target.removeAttribute('aria-invalid'); });
+  form.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var f = form.elements, bad = null;
+    ['name', 'email', 'message'].forEach(function (k) {
+      var el = f[k], ok = el.value.trim() && (k !== 'email' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(el.value.trim()));
+      el.setAttribute('aria-invalid', ok ? 'false' : 'true');
+      if (!ok && !bad) bad = el;
+    });
+    if (bad) { status.className = 'enq-status err'; status.textContent = 'Please add your name, a valid email and a message.'; bad.focus(); return; }
+    send.disabled = true; send.textContent = 'Sending…';
+    try {
+      var res = await fetch(ENDPOINT, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: f.name.value, email: f.email.value, phone: f.phone.value, company: f.company.value,
+          message: f.message.value, 'bot-field': f['bot-field'].value,
+          page: location.href, source: 'StrataFlow Portal enquiry (/self-managed)'
+        })
+      });
+      var out = await res.json().catch(function () { return null; });
+      if (!res.ok || !out || !out.ok) throw new Error((out && out.error) || 'failed');
+      form.reset();
+      status.className = 'enq-status ok'; status.textContent = 'Thanks — your enquiry has been sent. We will reply by email.';
+    } catch (err) {
+      status.className = 'enq-status err';
+      status.textContent = 'Sorry, it could not be sent. Please email hello@strataflow.work instead.';
+    } finally { send.disabled = false; send.textContent = 'Send enquiry'; }
+  });
+})();
+</script>
 </body>
 </html>
