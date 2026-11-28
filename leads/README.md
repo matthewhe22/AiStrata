@@ -88,6 +88,12 @@ python3 -I leads/build_vic_oc_leads.py all --min-lots 2 # widen to 2-lot OCs (du
 
 Raw responses are cached in `leads/data/raw/` (git-ignored) and `build` reads only the batches listed in its manifest, so a pilot can never contaminate a full build.
 
+## Lead explorer website
+
+A password-protected dashboard over this database (map, filters, charts, CSV export, downloads) is built
+and deployed from [`leads/site/`](site/README.md) to `leads.strataflow.work`. The generated site bundle is
+git-ignored like the rest of `leads/data/`.
+
 ## Example queries
 
 ```bash

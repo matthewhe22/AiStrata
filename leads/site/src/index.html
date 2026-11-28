@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="color-scheme" content="light dark">
+<title>Lead explorer · Victorian small owners corporations</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar">
+  <div class="brand">
+    <svg viewBox="0 0 40 40" role="img" aria-label="Logo"><rect width="40" height="40" rx="10" fill="#257de0"/><rect x="9" y="11" width="22" height="4" rx="2" fill="#fff"/><rect x="9" y="18" width="16" height="4" rx="2" fill="#fff" opacity=".85"/><rect x="9" y="25" width="10" height="4" rx="2" fill="#fff" opacity=".7"/></svg>
+    <div><strong>Lead explorer</strong><span>Victoria · small owners corporations (3–6 lots)</span></div>
+  </div>
+  <div class="bar-right">
+    <span class="stamp" id="stamp"></span>
+    <button class="ghost" id="theme" type="button" aria-label="Switch between light and dark theme">Theme</button>
+    <form method="post" action="/api/logout"><button class="ghost" type="submit">Sign out</button></form>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero card" aria-labelledby="hero-label">
+    <div>
+      <p class="eyebrow" id="hero-label">Plans in view</p>
+      <p class="hero-num" id="k-plans" aria-live="polite">–</p>
+      <p class="hero-sub" id="k-sub">Loading data…</p>
+    </div>
+    <dl class="tiles">
+      <div class="tile"><dt>Lots (owner seats)</dt><dd id="k-lots">–</dd></div>
+      <div class="tile"><dt>Average lots per plan</dt><dd id="k-avg">–</dd></div>
+      <div class="tile"><dt>First mapped since 2023</dt><dd id="k-new">–</dd></div>
+      <div class="tile"><dt>Suburbs · LGAs</dt><dd id="k-geo">–</dd></div>
+    </dl>
+  </section>
+
+  <section class="filters card" aria-label="Filters">
+    <div class="fg"><span class="lbl" id="l-status">Status</span>
+      <div class="seg" id="f-tier" role="group" aria-labelledby="l-status">
+        <button type="button" data-v="A" aria-pressed="true">Qualified</button>
+        <button type="button" data-v="AC" aria-pressed="false">+ Review</button>
+        <button type="button" data-v="P" aria-pressed="false">Pipeline</button>
+        <button type="button" data-v="X" aria-pressed="false">Excluded</button>
+        <button type="button" data-v="ACPX" aria-pressed="false">All</button>
+      </div></div>
+    <div class="fg"><span class="lbl" id="l-lots">Lots in plan</span>
+      <div class="seg" id="f-lots" role="group" aria-labelledby="l-lots">
+        <button type="button" data-v="3" aria-pressed="true">3</button>
+        <button type="button" data-v="4" aria-pressed="true">4</button>
+        <button type="button" data-v="5" aria-pressed="true">5</button>
+        <button type="button" data-v="6" aria-pressed="true">6</button>
+      </div></div>
+    <div class="fg"><label for="f-lga">LGA</label><select id="f-lga"><option value="-1">All of Victoria</option></select></div>
+    <div class="fg"><label for="f-q">Search</label><input id="f-q" type="search" placeholder="Suburb, street or plan no." autocomplete="off"></div>
+    <div class="fg"><label for="f-age">Plan age</label>
+      <select id="f-age"><option value="0">Any age</option><option value="2023">First mapped 2023+</option><option value="2025">First mapped 2025+</option></select></div>
+    <div class="fg"><label for="f-bld">Building</label>
+      <select id="f-bld"><option value="all">All types</option><option value="th">Townhouse / villa style</option><option value="fl">Flats / stacked</option></select></div>
+    <div class="fg"><span class="lbl">&nbsp;</span><span><button class="btn" id="f-chip" type="button" hidden aria-label="Clear suburb focus"></button> <button class="btn" id="f-reset" type="button">Reset filters</button></span></div>
+    <p class="count" id="f-count" aria-live="polite"></p>
+  </section>
+
+  <section class="split">
+    <div class="card mapcard">
+      <header>
+        <div><h2 style="font-size:15px">Where the plans are</h2><p class="sub">Each dot is one owners corporation plan. Zoom in to separate clusters.</p></div>
+        <div class="seg small" id="f-view" role="group" aria-label="Map view">
+          <button type="button" data-v="melb" aria-pressed="true">Melbourne</button>
+          <button type="button" data-v="vic" aria-pressed="false">Victoria</button>
+          <button type="button" data-v="fit" aria-pressed="false">Fit results</button>
+        </div>
+      </header>
+      <div id="map" role="region" aria-label="Map of owners corporation plans"></div>
+      <div class="legend" aria-label="Map legend">
+        <span>Lots per plan:</span>
+        <span class="k"><i class="dot l3"></i>3</span><span class="k"><i class="dot l4"></i>4</span>
+        <span class="k"><i class="dot l5"></i>5</span><span class="k"><i class="dot l6"></i>6</span>
+        <span class="k"><i class="dot cl"></i>Number = plans in the cluster</span>
+      </div>
+    </div>
+    <div class="side">
+      <div class="card detail" id="detail" aria-live="polite">
+        <h3>Selected plan</h3>
+        <p class="empty">Click a dot on the map, or a row in a table, to see the plan and its lot addresses.</p>
+      </div>
+      <div class="card" id="subs">
+        <h3>Top suburbs</h3>
+        <p class="sub">In the current view. Click a row to focus on it.</p>
+        <div class="scroll"><table class="tbl" id="subs-t"><thead><tr><th>Suburb</th><th class="num">Plans</th><th class="num">Lots</th></tr></thead><tbody></tbody></table></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="charts" aria-label="Charts">
+    <figure class="card chart" id="c-lots">
+      <header><div><h3>Plans by lot count</h3><p class="sub">Number of plans with 3, 4, 5 or 6 lots</p></div>
+        <div class="seg small" role="group" aria-label="Chart or table"><button type="button" data-m="chart" aria-pressed="true">Chart</button><button type="button" data-m="table" aria-pressed="false">Table</button></div></header>
+      <div class="plot"></div><div class="twin" hidden></div>
+    </figure>
+    <figure class="card chart" id="c-years">
+      <header><div><h3>New plans by year first mapped</h3><p class="sub">Proxy for plan age; plans from PS700000 up. Latest year is partial.</p></div>
+        <div class="seg small" role="group" aria-label="Chart or table"><button type="button" data-m="chart" aria-pressed="true">Chart</button><button type="button" data-m="table" aria-pressed="false">Table</button></div></header>
+      <div class="plot"></div><div class="twin" hidden></div>
+    </figure>
+    <figure class="card chart" id="c-lga">
+      <header><div><h3>Top local government areas</h3><p class="sub">Plans in view. Click a bar to filter.</p></div>
+        <div class="seg small" role="group" aria-label="Chart or table"><button type="button" data-m="chart" aria-pressed="true">Chart</button><button type="button" data-m="table" aria-pressed="false">Table</button></div></header>
+      <div class="plot"></div><div class="twin" hidden></div>
+    </figure>
+    <figure class="card chart" id="c-zone">
+      <header><div><h3>Planning zones</h3><p class="sub">Plans in view by zone family (GRZ, NRZ, HCTZ ...)</p></div>
+        <div class="seg small" role="group" aria-label="Chart or table"><button type="button" data-m="chart" aria-pressed="true">Chart</button><button type="button" data-m="table" aria-pressed="false">Table</button></div></header>
+      <div class="plot"></div><div class="twin" hidden></div>
+    </figure>
+  </section>
+
+  <section class="card tablecard" aria-labelledby="t-h">
+    <header>
+      <div><h3 id="t-h">Plans</h3><p class="sub">Sorted by the column you choose. Click a row to see it on the map.</p></div>
+      <button class="btn primary" id="export" type="button">Export these plans (CSV)</button>
+    </header>
+    <div class="scroll"><table class="tbl" id="plans-t">
+      <thead><tr></tr></thead><tbody></tbody></table></div>
+    <div class="pager"><span id="pg-info"></span>
+      <span><button class="btn" id="pg-prev" type="button">Previous</button> <button class="btn" id="pg-next" type="button">Next</button></span></div>
+  </section>
+
+  <section class="card dl" id="downloads" aria-labelledby="d-h">
+    <h3 id="d-h">Download the data</h3>
+    <p class="sub">Complete files, not just the current view. They list roughly 170,000 residential addresses, so keep them private. No owner names or contacts are included.</p>
+    <ul id="dl-list"></ul>
+  </section>
+</main>
+
+<footer>
+  <p id="foot-def"></p>
+  <p>Contains Vicmap Property, Vicmap Address and Vicmap Planning data © State of Victoria (Department of Transport and Planning), licensed <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener noreferrer">CC BY 4.0</a>. Map © <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap</a> contributors.</p>
+  <p>“Townhouse style” means ground-level lots with ordinary unit addresses; it is inferred, not confirmed. “First mapped” is the year the plan first appeared in the state cadastre.</p>
+</footer>
+
+<div class="tt" id="tt" role="tooltip" hidden></div>
+
+<script src="/assets/vendor/leaflet/leaflet.js"></script>
+<script src="/assets/vendor/supercluster.min.js"></script>
+<script src="/assets/app.js"></script>
+</body>
+</html>
