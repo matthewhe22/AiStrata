@@ -211,12 +211,19 @@
         summary { cursor: pointer; font-weight: 600; }
         details p { color: var(--muted); margin-top: 8px; }
 
-        .pains { display: grid; gap: 12px; margin-top: 32px; grid-template-columns: 1fr; }
+        .pains { display: grid; gap: 16px; margin-top: 36px; grid-template-columns: 1fr; }
         @media (min-width: 720px) { .pains { grid-template-columns: repeat(2, 1fr); } }
         @media (min-width: 1000px) { .pains { grid-template-columns: repeat(3, 1fr); } }
-        .pain { background: var(--white); border-radius: 16px; padding: 18px 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.045); }
-        .pain strong { display: block; font-size: 17px; margin-bottom: 4px; }
-        .pain p { color: var(--muted); font-size: 15px; }
+        .pain { background: var(--white); border-radius: 20px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); border: 1px solid transparent; display: flex; flex-direction: column; transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease; }
+        .pain:hover { transform: translateY(-3px); box-shadow: 0 12px 28px rgba(17,20,24,0.10); border-color: var(--bg); }
+        .pain-q { display: flex; gap: 12px; align-items: flex-start; }
+        .pain-ico { flex: none; width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: var(--bg); color: var(--c); }
+        .bubble { position: relative; background: var(--bg); color: var(--ink); font-weight: 700; font-size: 16px; line-height: 1.35; padding: 10px 14px; border-radius: 4px 16px 16px 16px; }
+        .pain-a { margin-top: 16px; padding-top: 14px; border-top: 1px dashed rgba(0,0,0,0.14); }
+        .fix { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--primary); text-transform: none; }
+        .fix span { width: 18px; height: 18px; border-radius: 50%; background: #047857; color: #fff; display: inline-grid; place-items: center; font-size: 11px; }
+        .pain-a p { color: var(--muted); font-size: 15px; margin-top: 4px; }
+        @media (prefers-reduced-motion: reduce) { .pain { transition: none; } .pain:hover { transform: none; } }
 
         /* hero illustration (HTML/CSS, decorative) */
         .ill { position: relative; padding: 28px 18px 36px; }
@@ -349,12 +356,30 @@
         <span class="eyebrow">Sound familiar?</span>
         <h2>The usual headaches of a small OC, sorted.</h2>
         <div class="pains">
-            <div class="pain"><strong>“I’m the only one doing it.”</strong><p>Give each owner their own to-dos. Everyone sees what’s done.</p></div>
-            <div class="pain"><strong>“What actually applies to us?”</strong><p>Worked out from your lot count — two-lot OCs only see what applies.</p></div>
-            <div class="pain"><strong>“I thought you’d insured it.”</strong><p>An insurance health check shows who holds which cover, and when it ends.</p></div>
-            <div class="pain"><strong>“Chasing a neighbour is awkward.”</strong><p>Approved-form fee notices and reminders do the chasing for you.</p></div>
-            <div class="pain"><strong>“We can’t agree.”</strong><p>Written approvals for changes, and a clear path when votes split.</p></div>
-            <div class="pain"><strong>“We’re selling — they want a certificate.”</strong><p>The s 151 OC certificate, ready in minutes.</p></div>
+            <div class="pain" style="--c:#B45309;--bg:#FEF3C7">
+                <div class="pain-q"><span class="pain-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"/></svg></span><p class="bubble">“I’m the only one doing it.”</p></div>
+                <div class="pain-a"><span class="fix"><span aria-hidden="true">✓</span> Shared to-dos</span><p>Give each owner their own to-dos. Everyone sees what’s done.</p></div>
+            </div>
+            <div class="pain" style="--c:#6D28D9;--bg:#EDE9FE">
+                <div class="pain-q"><span class="pain-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7M12 17h.01"/></svg></span><p class="bubble">“What actually applies to us?”</p></div>
+                <div class="pain-a"><span class="fix"><span aria-hidden="true">✓</span> Built for your lot count</span><p>Worked out for your block — two-lot OCs only see what applies.</p></div>
+            </div>
+            <div class="pain" style="--c:#BE123C;--bg:#FFE4E6">
+                <div class="pain-q"><span class="pain-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7zM12 8v5M12 16h.01"/></svg></span><p class="bubble">“I thought you’d insured it.”</p></div>
+                <div class="pain-a"><span class="fix"><span aria-hidden="true">✓</span> Insurance health check</span><p>See who holds which cover, and when it ends.</p></div>
+            </div>
+            <div class="pain" style="--c:#047857;--bg:#D1FAE5">
+                <div class="pain-q"><span class="pain-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M17 7.5C17 5.6 14.8 5 12 5s-5 .9-5 3 2.2 2.6 5 3.2 5 1.3 5 3.3-2.2 3-5 3-5-.8-5-2.6"/></svg></span><p class="bubble">“Chasing a neighbour is awkward.”</p></div>
+                <div class="pain-a"><span class="fix"><span aria-hidden="true">✓</span> Automatic fee notices</span><p>Approved-form notices and reminders do the chasing for you.</p></div>
+            </div>
+            <div class="pain" style="--c:#1D4ED8;--bg:#DBEAFE">
+                <div class="pain-q"><span class="pain-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h11v8H8l-4 3zM20 9v8l-3-2h-5"/></svg></span><p class="bubble">“We can’t agree.”</p></div>
+                <div class="pain-a"><span class="fix"><span aria-hidden="true">✓</span> Written approvals</span><p>Decisions on changes in writing, and a clear path when votes split.</p></div>
+            </div>
+            <div class="pain" style="--c:#0F766E;--bg:#CCFBF1">
+                <div class="pain-q"><span class="pain-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9H3zM9 20v-6h6v6"/></svg></span><p class="bubble">“We’re selling — they want a certificate.”</p></div>
+                <div class="pain-a"><span class="fix"><span aria-hidden="true">✓</span> OC certificates</span><p>The s 151 certificate, ready in minutes.</p></div>
+            </div>
         </div>
     </div>
 </section>
