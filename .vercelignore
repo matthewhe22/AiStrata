@@ -11,6 +11,7 @@ _redirects
 *.md
 skills/
 brand/
+leads/
 
 # Local scratch
 node_modules/

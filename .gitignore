@@ -8,3 +8,7 @@ node_modules/
 # than no bundle.
 web/app.js
 web/app.js.map
+
+# Lead database build (see leads/README.md): raw Vicmap WFS cache + logs are regenerable
+leads/data/raw/
+leads/data/logs/
