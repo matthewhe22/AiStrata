@@ -149,7 +149,7 @@ Routes (`/zones/{id}/email/routing/rules`):
 
 | From | To |
 |---|---|
-| `hello@strataflow.work` | `matthew.he@capconnex.com.au` (switched back from Outlook on 28 Nov 2026 — confirm delivery, see note 5) |
+| `hello@strataflow.work` | `matthew.he@outlook.com` (capconnex/Zoho tried again 28 Nov 2026; back on Outlook — see note 5) |
 | `info@strataflow.work` | `matthew.he@outlook.com` |
 | `accounts@strataflow.work` | `matthew.he@outlook.com` |
 
