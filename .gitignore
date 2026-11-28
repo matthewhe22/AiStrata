@@ -9,12 +9,11 @@ node_modules/
 web/app.js
 web/app.js.map
 
-# Lead database build (see leads/README.md): raw Vicmap WFS cache + logs are regenerable
-leads/data/raw/
-leads/data/logs/
 
 # Python bytecode
 __pycache__/
 
-# Uncompressed lead DB (the .sqlite.gz is what gets committed)
-leads/data/*.sqlite
+# Lead database (leads/README.md): generated locally, never committed. The repo is public and
+# the outputs list ~170k residential lot addresses. Only the aggregate SUMMARY.md is tracked.
+leads/data/*
+!leads/data/SUMMARY.md

@@ -13,9 +13,13 @@ Current numbers are regenerated on every build in [`data/SUMMARY.md`](data/SUMMA
 
 ## What you get (`leads/data/`)
 
+> **Keep the generated data private.** This repository is public and the outputs list ~170,000 residential
+> lot addresses, so everything in `leads/data/` except `SUMMARY.md` is git-ignored. Regenerate it locally
+> with `leads/run_full.sh`, or store it somewhere private.
+
 | File | Contents |
 |---|---|
-| `strata_leads.sqlite.gz` | The database (`plans`, `lots`, `meta`; views `qualified_plans`, `leads_by_lga`) |
+| `strata_leads.sqlite` | The database (`plans`, `lots`, `meta`; views `qualified_plans`, `leads_by_lga`) |
 | `qualified_plans.csv.gz` | Tier A+B plans: one row per OC, with address, suburb, LGA, lot count, coordinates, zone |
 | `qualified_lots.csv.gz` | One row per lot (unit address + coordinates) for the qualified plans |
 | `qualified_by_suburb.csv` | Territory view: qualified plans / lots / new plans per suburb |
@@ -43,7 +47,7 @@ Current numbers are regenerated on every build in [`data/SUMMARY.md`](data/SUMMA
 3. Keep plans with **3 to 6 lot parcels** and at least one common-property parcel.
 4. Join lots → properties (`parcel_property`) → street addresses and coordinates (`address`); ignore "master" properties that link to many lots.
 5. Screen out non-dwellings using Vicmap unit-type codes (`SHOP`, `FCTY`, `WHSE`, `OFFC`…).
-6. (`zones` stage) look up the planning zone at each plan's address point (`plan_zone`): `GRZ/NRZ/RGZ/MUZ/LDRZ/UGZ/ACZ/HCTZ` count as residential.
+6. (`zones` stage) look up the planning zone at each plan's address point (`plan_zone`): `GRZ/NRZ/RGZ/MUZ/LDRZ/R1Z-R3Z/UGZ/ACZ/HCTZ/TZ` count as residential; `IN1Z-IN3Z`, `PUZ`, `FZ`, `TRZ` and similar are excluded; everything else (e.g. `C1Z`, `C2Z`, `PRZ`, `RLZ`, `CCZ`) goes to review.
 
 ## Why there are no owner names
 
@@ -87,7 +91,7 @@ Raw responses are cached in `leads/data/raw/` (git-ignored) and `build` reads on
 ## Example queries
 
 ```bash
-gunzip -k leads/data/strata_leads.sqlite.gz && sqlite3 leads/data/strata_leads.sqlite
+sqlite3 leads/data/strata_leads.sqlite
 ```
 ```sql
 -- Where to start: suburbs with the most qualified plans, and how many are new

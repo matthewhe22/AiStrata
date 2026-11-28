@@ -88,7 +88,8 @@ ADDR_PROPS = [
 # Planning zones (Victoria Planning Provisions) -> coarse class.  Anything not
 # listed (C1Z/C2Z, CCZ, PRZ, SUZ, RLZ, CDZ ...) is "mixed_other" and goes to review.
 RESIDENTIAL_ZONES = ("GRZ", "NRZ", "RGZ", "MUZ", "LDRZ", "R1Z", "R2Z", "R3Z", "UGZ", "ACZ",
-                     "HCTZ")  # HCTZ = Housing Choice and Transport Zone (new, residential-led)
+                     "HCTZ",  # Housing Choice and Transport Zone (new, residential-led)
+                     "TZ")    # Township Zone (residential-led zone of small country towns)
 NON_RESIDENTIAL_ZONES = (
     "IN1Z", "IN2Z", "IN3Z", "INZ", "PUZ", "PPRZ", "PCRZ", "FZ", "TRZ", "RDZ",
     "B3Z", "B4Z", "B5Z",
@@ -750,6 +751,7 @@ def selftest() -> None:
     assert zone_class("GRZ1") == ("residential", 1) and zone_class("IN3Z") == ("non_residential", 0)
     assert zone_class("C1Z") == ("mixed_other", None) and zone_class("") == ("unchecked", None)
     assert zone_class("HCTZ2") == ("residential", 1) and zone_class("PRZ4") == ("mixed_other", None)
+    assert zone_class("TZ1") == ("residential", 1) and zone_class("TRZ1") == ("non_residential", 0)
     assert aggregate_plans(rows + rows)["PS1"]["n_lots"] == 5  # duplicated input must not inflate counts
     base = dict(plan, n_lot_addresses=5, zone_code="", residential_zone=None, n_non_dwelling_lots=0)
     assert assign_tier(dict(base, n_non_dwelling_lots=3))[0] == "X"   # 3 of 5 lots are shops/factories
