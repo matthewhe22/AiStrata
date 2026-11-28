@@ -424,14 +424,15 @@ function DisputeModal({ onClose }) {
 function AdvanceModal({ d, onClose }) {
   const { oc, run, today } = useOc();
   const options = nextStages(d);
-  const [f, setF] = useState({ stage: options[0], outcome: 'not_resolved', decision: 'act', finalDecision: 'vcat', grounds: '', breach: '', note: '', resolutionId: '' });
+  const [f, setF] = useState({ stage: options[0], outcome: 'not_resolved', decision: 'act', finalDecision: 'vcat', grounds: '', breach: '', breachRef: '', breachDate: '', action: '', note: '', resolutionId: '' });
   const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const resolutions = usableResolutions(oc, today, { purposes: ['legal', 'general'], unused: false });
   const submit = () => run('advanceDispute', {
     id: d.id, stage: f.stage, note: f.note,
     ...(f.stage === 'meeting' && { outcome: f.outcome }),
     ...(f.stage === 'decision' && { decision: f.decision, grounds: f.grounds, resolutionId: f.resolutionId || undefined }),
-    ...(f.stage === 'notice_to_rectify' && { breach: f.breach }),
+    ...(f.stage === 'notice_to_rectify' && { breach: f.breach, breachRef: f.breachRef, breachDate: f.breachDate || undefined, action: f.action }),
+    ...(f.stage === 'final_notice' && f.action && { action: f.action }),
     ...(f.stage === 'final_decision' && { decision: f.finalDecision }),
     ...(f.stage === 'vcat' && { resolutionId: f.resolutionId || undefined }),
   });
@@ -449,8 +450,14 @@ function AdvanceModal({ d, onClose }) {
       </>}
       {f.stage === 'no_action' && <p className="field-wide muted small">The complainant must be told why the OC will not act (s 154). The reasons go in the note below and on the notice.</p>}
       {f.stage === 'notice_to_rectify' && <>
-        <Field label="The alleged breach" wide hint="Which rule or section, and what happened (s 155(2))"><Textarea value={f.breach} onChange={s('breach')} rows={3} /></Field>
-        <p className="field-wide muted small">The person has 28 days to fix it. {d.respondent?.kind === 'occupier' ? 'A copy goes to the lot owner (s 155(4)). ' : ''}Use the approved form from consumer.vic.gov.au — the portal’s notice sets out the same content.</p>
+        <Field label="Rule no. or section (if known)"><Input value={f.breachRef} onChange={s('breachRef')} placeholder="Model rule 2.2" /></Field>
+        <Field label="Date of breach (if known)"><Input type="date" value={f.breachDate} onChange={s('breachDate')} /></Field>
+        <Field label="Description of the breach" wide hint="s 155(2)"><Textarea value={f.breach} onChange={s('breach')} rows={3} /></Field>
+        <Field label="What must be done to rectify it" wide><Textarea value={f.action} onChange={s('action')} rows={2} placeholder="Stop parking on the common driveway" /></Field>
+      </>}
+      {['notice_to_rectify', 'final_notice'].includes(f.stage) && <>
+        {f.stage === 'final_notice' && <Field label="What must be done to rectify it (leave blank to repeat the first notice)" wide><Textarea value={f.action} onChange={s('action')} rows={2} /></Field>}
+        <p className="field-wide muted small">The person has 28 days to fix it. {d.respondent?.kind === 'occupier' && f.stage === 'notice_to_rectify' ? 'Give a copy to the lot owner too (s 155(4)). ' : ''}<strong>Breach notices can only be given by post or in person (s 158)</strong> — print the notice from the timeline once saved; it follows the approved form.</p>
       </>}
       {f.stage === 'final_decision' && <Field label="Decision"><Select value={f.finalDecision} onChange={s('finalDecision')} options={[['vcat', 'Apply to VCAT'], ['no_further_action', 'Take no further action']]} /></Field>}
       {f.stage === 'final_decision' && <p className="field-wide muted small">Give notice of the decision to the person in breach and to the complainant (s 157(3)).</p>}
@@ -603,8 +610,8 @@ export function SettingsPage() {
         {!(oc.profile.singleDwellings && !oc.profile.multiLevel) && oc.profile.hasCommonProperty && <p className="field-wide">No exception applies to this plan. Mark it as a plan of single dwellings (s 61A) or as having no common property (s 63) in the OC details first.</p>}
       </FormModal>}
 
-      {prof && <FormModal title="Owners corporation details" wide onClose={() => setProf(null)} onSubmit={() => run('updateProfile', { name: prof.name, planNumber: prof.planNumber, ocNumber: prof.ocNumber, abn: prof.abn, contactEmail: prof.contactEmail, rules: prof.rules, rulesRecordedDate: prof.rulesRecordedDate, registeredDate: prof.registeredDate, gstRegistered: prof.gstRegistered, hasCommonProperty: prof.hasCommonProperty, hasCommonPropertyBuildings: prof.hasCommonPropertyBuildings, multiLevel: prof.multiLevel, singleDwellings: prof.singleDwellings, servicesOnly: prof.servicesOnly, address: { street: prof.street, suburb: prof.suburb, postcode: prof.postcode }, bank: { name: prof.bankName, bsb: prof.bsb, account: prof.account } })}>
-        {[['name', 'Name'], ['planNumber', 'Plan number'], ['ocNumber', 'OC number'], ['abn', 'ABN'], ['street', 'Street'], ['suburb', 'Suburb'], ['postcode', 'Postcode'], ['contactEmail', 'Contact email'], ['bankName', 'Bank account name'], ['bsb', 'BSB'], ['account', 'Account number']].map(([k, l]) => <Field key={k} label={l}><Input value={prof[k]} onChange={(v) => setProf((x) => ({ ...x, [k]: v }))} /></Field>)}
+      {prof && <FormModal title="Owners corporation details" wide onClose={() => setProf(null)} onSubmit={() => run('updateProfile', { name: prof.name, planNumber: prof.planNumber, ocNumber: prof.ocNumber, abn: prof.abn, contactEmail: prof.contactEmail, contactName: prof.contactName, contactPhone: prof.contactPhone, rules: prof.rules, rulesRecordedDate: prof.rulesRecordedDate, registeredDate: prof.registeredDate, gstRegistered: prof.gstRegistered, hasCommonProperty: prof.hasCommonProperty, hasCommonPropertyBuildings: prof.hasCommonPropertyBuildings, multiLevel: prof.multiLevel, singleDwellings: prof.singleDwellings, servicesOnly: prof.servicesOnly, address: { street: prof.street, suburb: prof.suburb, postcode: prof.postcode }, bank: { name: prof.bankName, bsb: prof.bsb, account: prof.account } })}>
+        {[['name', 'Name'], ['planNumber', 'Plan number'], ['ocNumber', 'OC number'], ['abn', 'ABN'], ['street', 'Street'], ['suburb', 'Suburb'], ['postcode', 'Postcode'], ['contactEmail', 'Contact email'], ['contactName', 'Contact person (on notices)'], ['contactPhone', 'Contact phone (on notices)'], ['bankName', 'Bank account name'], ['bsb', 'BSB'], ['account', 'Account number']].map(([k, l]) => <Field key={k} label={l}><Input value={prof[k]} onChange={(v) => setProf((x) => ({ ...x, [k]: v }))} /></Field>)}
         <Field label="Rules"><Select value={prof.rules} onChange={(v) => setProf((x) => ({ ...x, rules: v }))} options={[['model', 'Model rules'], ['registered', 'Registered rules']]} /></Field>
         <Field label="Rules recorded on"><Input type="date" value={prof.rulesRecordedDate} onChange={(v) => setProf((x) => ({ ...x, rulesRecordedDate: v }))} /></Field>
         <Field label="Plan registered on"><Input type="date" value={prof.registeredDate} onChange={(v) => setProf((x) => ({ ...x, registeredDate: v }))} /></Field>

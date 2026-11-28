@@ -23,13 +23,14 @@ const CSS = `
   .head{display:flex;justify-content:space-between;gap:24px;border-bottom:3px solid #1F3864;padding-bottom:12px;margin-bottom:16px}
   .box{border:1px solid #ccc;border-radius:6px;padding:12px 14px;margin:12px 0} .warn{border-color:#c0392b;background:#fdf2f1}
   .sig{margin-top:40px;display:flex;gap:40px} .sig div{flex:1;border-top:1px solid #111;padding-top:4px}
-  ol li{margin:4px 0} @media print{body{padding:0} .noprint{display:none}}
+  h3{font-size:13px;margin:14px 0 4px} ol li{margin:4px 0} @media print{body{padding:0} .noprint{display:none}}
 `;
 
-function page(title, body, oc) {
+function page(title, body, oc, { form = false } = {}) {
+  // Approved forms may not carry extra information, so they omit the portal footer.
   return `<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><title>${h(title)}</title><style>${CSS}</style></head>
 <body><div class="doc">${body}
-<p class="small muted" style="margin-top:32px">Prepared with the AiStrata self-managed OC portal from the records of ${h(ocName(oc))}. Generated ${fmtDate(todayIso())}.</p>
+${form ? '' : `<p class="small muted" style="margin-top:32px">Prepared with the AiStrata self-managed OC portal from the records of ${h(ocName(oc))}. Generated ${fmtDate(todayIso())}.</p>`}
 </div></body></html>`;
 }
 
@@ -75,73 +76,148 @@ function letterhead(oc, docTitle, right = '') {
   <div class="muted">${h(address(oc))}</div></div><div class="muted" style="text-align:right">${right}</div></div>`;
 }
 
-function recipient(lot) {
+// ------------------------------------------------------------ approved forms (CAV)
+// Fee notice (OC 1), final fee notice (OC 2), notice to rectify breach and final
+// notice to rectify breach. The layout may vary but every element of the
+// approved form must be present and no other information may be added except
+// reference numbers, manager/contact details and website/email (CAV guidance).
+// Wording below follows the forms published at consumer.vic.gov.au (checked
+// November 2026).
+
+const row = (label, value) => `<tr><th scope="row" style="width:38%;background:#f3f4f6;color:#111">${h(label)}</th><td>${value}</td></tr>`;
+
+function fromBlock(oc, { full = true } = {}) {
+  const p = oc.profile;
+  return `<h2>From:</h2><table>
+  ${row('Name', h(ocName(oc)))}
+  ${row('Owners corporation plan number', h(`${p.ocNumber || 'OC1'} — ${p.planNumber || ''}`))}
+  ${row('ABN', h(p.abn || '—'))}
+  ${full ? `${row('Contact details (name of manager if applicable or contact person)', h(p.contactName || 'The secretary') + (p.contactEmail ? `<br>${h(p.contactEmail)}` : ''))}
+  ${row('Address', h(address(oc) || '—'))}
+  ${row('Telephone number', h(p.contactPhone || '—'))}` : ''}</table>`;
+}
+
+function lotAddress(oc, lot) {
+  const a = oc.profile.address || {};
+  // A unit label such as "3/14 Wattle Grove" already includes the street.
+  const streetName = (a.street || '').replace(/^[\d/\s-]+/, '').trim().toLowerCase();
+  const unitHasStreet = lot.unit && streetName && lot.unit.toLowerCase().includes(streetName);
+  const street = lot.unit ? (unitHasStreet || !a.street ? lot.unit : `${lot.unit}, ${a.street}`) : (a.street || '');
+  return { street, suburb: a.suburb || '', state: a.state || 'VIC', postcode: a.postcode || '' };
+}
+
+function toBlock(oc, lot, { heading = 'To the lot owner/s:', name, contact = false } = {}) {
   const o = (lot.owners || [])[0] || {};
-  const to = lot.noticeDelivery === 'agent' && lot.agent?.name
-    ? `${h(lot.agent.name)} (agent for ${h(ownerNames(lot))})`
-    : h(ownerNames(lot));
-  return `<div class="box"><div class="small muted">To the lot owner</div><strong>${to}</strong><br>${h(o.postalAddress || '')}${o.email ? `<br>${h(o.email)}` : ''}</div>`;
+  const la = lotAddress(oc, lot);
+  const names = name || (lot.noticeDelivery === 'agent' && lot.agent?.name ? `${lot.agent.name} (agent for ${ownerNames(lot)})` : ownerNames(lot));
+  const postal = lot.noticeDelivery === 'agent' && lot.agent?.postalAddress ? lot.agent.postalAddress : o.postalAddress;
+  return `<h2>${h(heading)}</h2><table>
+  ${row('Name/s', h(names))}
+  ${row('Lot number', h(lot.number))}
+  ${row('Lot address', h(la.street || '—'))}
+  ${row('Suburb', h(la.suburb))}${row('State', h(la.state))}${row('Postcode', h(la.postcode))}
+  ${contact ? `${row('Telephone number', h(o.phone || ''))}${row('Email address', h(o.email || ''))}` : ''}
+  ${row('Postal address (if different from above)', h(postal || ''))}</table>`;
+}
+
+function invoiceLine(oc, ref) {
+  return `<p><strong>${oc.profile.gstRegistered ? 'Tax invoice' : 'Invoice'}</strong> · ${oc.profile.gstRegistered && oc.profile.abn ? `ABN ${h(oc.profile.abn)} · ` : ''}Invoice no. ${h(ref)}</p>`;
+}
+
+function feeTable(levies, lineCents, total) {
+  return `<table><thead><tr><th>Date due</th><th>Description of fee/charge/interest/arrears</th><th class="n">Amount</th></tr></thead><tbody>
+  ${levies.map((l) => `<tr><td>${fmtDate(l.dueDate)}</td><td>${h(l.description)}${l.period ? `<div class="small muted">${fmtDate(l.period.from)} – ${fmtDate(l.period.to)}</div>` : ''}</td><td class="n">${fmtMoney(lineCents(l))}</td></tr>`).join('')}
+  <tr class="total"><td></td><td>Total amount payable</td><td class="n">${fmtMoney(total)}</td></tr></tbody></table>`;
 }
 
 function payment(oc, ref) {
   const b = oc.profile.bank || {};
-  if (!b.account || !b.bsb) return `<div class="box warn"><strong>Payment details missing.</strong> The OC’s bank account has not been recorded in the portal — add it in Settings before sending this notice.</div>`;
-  return `<div class="box"><strong>How to pay</strong><br>Direct deposit to <strong>${h(b.name || ocName(oc))}</strong><br>
-  BSB ${h(b.bsb || '—')} · Account ${h(b.account || '—')}<br>Reference: <strong>${h(ref)}</strong></div>`;
+  if (!b.account || !b.bsb) return `<h2>Payment details</h2><div class="box warn"><strong>Payment details missing.</strong> The OC’s bank account has not been recorded in the portal — add it in Settings before sending this notice.</div>`;
+  return `<h2>Payment details</h2><div class="box">Payment methods (how and where to pay): direct deposit to <strong>${h(b.name || ocName(oc))}</strong>, BSB ${h(b.bsb)}, account ${h(b.account)}. Reference: <strong>${h(ref)}</strong></div>`;
 }
 
-function disputeBlock(oc) {
-  return `<p class="small"><strong>Disputed fees.</strong> If you dispute these fees, raise it in writing with the owners corporation. The dispute resolution process in the ${oc.profile.rules === 'registered' ? 'owners corporation rules' : 'model rules (rule 6, Owners Corporations Regulations 2018)'} applies: the parties meet to discuss the matter within 14 working days, and either party may then contact Consumer Affairs Victoria or apply to VCAT.</p>`;
+/** “Important information on fees and charges” — part of both fee notices (approved form). */
+function feeInfo() {
+  return `<h2>Important information on fees and charges</h2>
+  <p><strong>This section is part of the fee notice</strong></p>
+  <h3>Enquiries</h3>
+  <p>If you have enquiries on the fees listed in this notice you can contact the owners corporation on the telephone number or at the address listed on the first page of this form.</p>
+  <h3>Payment Plans and financial hardship</h3>
+  <p>If you are experiencing financial hardship and struggling to pay your owners corporation levies and fees on time, contact your owners corporation and owners corporation manager as soon as possible. Ask them to have a payment plan put in place. The National Debt Helpline – Debt Problems - Strata Levies (www.ndh.org.au/debt-problems/strata-levies) page has a step-by-step guide on how to do this. Owners corporations are called strata in some other states. It also has information about other payment options, what to do if you can’t come to an agreement, and what to do if legal action is being threatened or has commenced against you.</p>
+  <p>If you’re feeling overwhelmed and need help to deal with financial issues, you can get free, independent, and confidential advice from a community based financial counsellor. To speak to a financial counsellor, call the National Debt Helpline on 1800 007 007 or visit the National Debt Helpline's find a financial counsellor page (www.ndh.org.au/financial-counselling/find-a-financial-counsellor) to find a financial counsellor near you.</p>
+  <h3>Disputes</h3>
+  <p>The <em>Owners Corporations Act 2006</em> (the Act), Owners Corporations Regulations 2018 (the Regulations) and the owners corporation rules (the rules) provide a number of options in dealing with disputes regarding owners corporations, managers, lot owners and occupiers. These are:</p>
+  <ul><li>the owners corporation internal dispute resolution process</li><li>conciliation through the Dispute Settlement Centre of Victoria (DSCV)</li><li>applications to the Victorian Civil and Administrative Tribunal (VCAT).</li></ul>
+  <h3>Internal dispute resolution process</h3>
+  <p>If you believe the manager, a lot owner or occupier has breached their obligations under the Rules, Act, or Regulations, you can try to resolve the problem through the owners corporation internal dispute resolution process.</p>
+  <p>The internal dispute resolution process is set out in the Rules. Unless the Rules state differently, the following summary applies:</p>
+  <ul><li>You can lodge a complaint by completing an ‘Owners corporation complaint’ form (available from the owners corporation).</li>
+  <li>A meeting will be held to discuss the matter with all persons involved in the dispute and representatives of the owners corporation. The meeting must be held within 14 days of all persons being notified of the dispute.</li>
+  <li>Persons involved in the dispute will be notified of decisions by the owners corporation.</li>
+  <li>If you are not satisfied with the outcome you can contact DSCV or VCAT (see below).</li></ul>
+  <h3>Resolving disputes through the Dispute Settlement Centre of Victoria</h3>
+  <p>You can contact DSCV to seek assistance to resolve your dispute. DSCV may suggest that you use the internal dispute resolution process and may decline to consider your matter if you have not done so. It is not compulsory to seek DSCV’s assistance before applying to the Victorian Civil and Administrative Tribunal (VCAT). However, DSCV may be able to help resolve the issue more quickly and at a lower cost. DSCV can only try to resolve a dispute if all parties agree to take part in this process. Visit the DSCV website (disputes.vic.gov.au)</p>
+  <h3>Applications to the Victorian Civil and Administrative Tribunal (VCAT)</h3>
+  <p>For all disputes that affect the owners corporation you can apply directly to the Victorian Civil and Administrative Tribunal (VCAT) to hear your case and make an order. For more information on VCAT applications call 1300 01 8228 (1300 01 VCAT) or visit the Victorian Civil and Administrative Tribunal website (vcat.vic.gov.au). Calling this number costs the same as a local call. Additional charges may apply if you call from overseas, on a mobile or payphone.</p>`;
 }
 
-// ------------------------------------------------------------ fee notice (s 31)
+function formHead(oc, title, sub, date) {
+  return `<div class="head"><div><h1>${h(title)}</h1><div class="small"><em>${sub}</em></div></div>
+  <div style="text-align:right"><div class="small muted">Date of notice</div><strong>${fmtDate(date)}</strong></div></div>`;
+}
+
+// ------------------------------------------------------------ fee notice (s 31) — approved form OC 1
 
 export function feeNotice(oc, lotId, levyIds, { date = todayIso() } = {}) {
   const lot = lotById(oc, lotId);
-  const levies = oc.levies.filter((l) => levyIds.includes(l.id) && l.lotId === lotId);
+  const levies = oc.levies.filter((l) => levyIds.includes(l.id) && l.lotId === lotId).sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1));
   const total = sum(levies, outstandingCents);
   const pi = oc.settings.penaltyInterest || {};
-  const t5 = tierOf(oc) === 5;
-  const rows = levies.map((l) => `<tr><td>${h(l.description)}<div class="small muted">${fmtDate(l.period.from)} – ${fmtDate(l.period.to)}</div></td><td>${fmtDate(l.dueDate)}</td><td class="n">${fmtMoney(outstandingCents(l))}</td></tr>`).join('');
-  const due = levies.map((l) => l.dueDate).sort().pop() || addDays(date, 28);
-  const body = `${letterhead(oc, 'Fee Notice', `Notice date<br><strong>${fmtDate(date)}</strong>`)}
-  ${recipient(lot)}
-  <p>Lot ${h(lot.number)}${lot.unit ? ` (${h(lot.unit)})` : ''} · Lot liability ${h(lot.liability)} of ${h(totals(oc).liability)}</p>
-  <table><thead><tr><th>Fees and charges</th><th>Due date</th><th class="n">Amount</th></tr></thead><tbody>${rows}
-  <tr class="total"><td colspan="2">Total payable${oc.profile.gstRegistered ? ' (includes GST)' : ''}</td><td class="n">${fmtMoney(total)}</td></tr></tbody></table>
-  <div class="box"><strong>You must pay these fees and charges within 28 days after the date of this notice</strong> (by ${fmtDate(addDays(date, 28) > due ? addDays(date, 28) : due)}).
-  ${pi.enabled ? `<br>Interest at <strong>${h(pi.rate)}% per annum</strong> is payable on overdue fees and charges (s 29).` : ''}</div>
-  ${payment(oc, `LOT${lot.number}`)}
-  ${disputeBlock(oc)}
-  <p class="small muted">Issued under section 31 of the ${ACT}${t5 ? ' (approved form not mandatory for a two-lot OC)' : ', following the approved form (Fee Notice)'}.</p>`;
-  return page(`Fee notice — Lot ${lot.number}`, body, oc);
+  const rate = pi.enabled ? Math.min(pi.rate, STATUTORY.penaltyInterestMaxRate) : 0;
+  const ref = `LOT${lot.number}`;
+  const body = `${formHead(oc, 'Owners corporation fee notice', `${ACT} Section 31, Owners Corporations Regulations 2018 and Owners Corporation Rules`, date)}
+  ${invoiceLine(oc, `${ref}-${date.replace(/-/g, '')}`)}
+  ${fromBlock(oc)}
+  ${toBlock(oc, lot)}
+  <h2>The following fees/charges are due</h2>
+  <p>All amounts listed include GST unless otherwise specified</p>
+  <p><strong>Payment is due within 28 days after the date of this notice or by the due date specified below</strong></p>
+  ${feeTable(levies, outstandingCents, total)}
+  <h2>Interest</h2>
+  <p>Interest will be charged on any overdue fees/charges at:</p>
+  <table>${row('Annual interest rate', `${h(rate)} %`)}</table>
+  <p>The rate of interest has been calculated in accordance with the current rate under the <em>Penalty Interest Rates Act 1983 (Vic)</em>. This rate is subject to change.</p>
+  ${payment(oc, ref)}
+  ${feeInfo()}`;
+  return page(`Owners corporation fee notice — Lot ${lot.number}`, body, oc, { form: true });
 }
 
-// ------------------------------------------------------------ final notice (s 32)
+// ------------------------------------------------------------ final fee notice (s 32) — approved form OC 2
 
 export function finalNotice(oc, lotId, levyIds, { date = todayIso() } = {}) {
   const lot = lotById(oc, lotId);
-  const levies = oc.levies.filter((l) => levyIds.includes(l.id) && l.lotId === lotId);
+  const levies = oc.levies.filter((l) => levyIds.includes(l.id) && l.lotId === lotId).sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1));
   const principal = sum(levies, outstandingCents);
   const interest = sum(levies, (l) => interestCents(oc, l, date));
   const pi = oc.settings.penaltyInterest || {};
-  const daily = pi.enabled ? Math.round((principal * Math.min(pi.rate, STATUTORY.penaltyInterestMaxRate)) / 36500) : 0;
-  const rows = levies.map((l) => {
-    const fee = (l.notices || []).find((n) => n.type === 'fee')?.date || l.issueDate;
-    return `<tr><td>${h(l.description)}</td><td>${fmtDate(fee)}</td><td class="n">${fmtMoney(outstandingCents(l))}</td></tr>`;
-  }).join('');
-  const body = `${letterhead(oc, 'Final Notice', `Notice date<br><strong>${fmtDate(date)}</strong>`)}
-  ${recipient(lot)}
-  <div class="box warn"><strong>The fees and charges below are overdue. You must pay the overdue fees and charges${pi.enabled ? ' and interest' : ''} immediately.</strong></div>
-  <table><thead><tr><th>Overdue fees and charges</th><th>Fee notice date</th><th class="n">Amount</th></tr></thead><tbody>${rows}
-  ${pi.enabled ? `<tr><td colspan="2">Interest payable at the date of this notice (${h(pi.rate)}% p.a.)</td><td class="n">${fmtMoney(interest)}</td></tr>` : ''}
-  <tr class="total"><td colspan="2">Total now payable</td><td class="n">${fmtMoney(principal + interest)}</td></tr></tbody></table>
-  ${pi.enabled ? `<p>Interest will continue to accrue at <strong>${fmtMoney(daily)} per day</strong> until the overdue fees and charges are paid.</p>` : ''}
-  <p><strong>If the overdue fees and charges${pi.enabled ? ' and interest' : ''} are not paid within 28 days after the date this notice is given (by ${fmtDate(addDays(date, STATUTORY.vcatAfterFinalDays))}), the owners corporation intends to take action under Part 11 of the ${ACT} to recover the amount due, by applying to the Victorian Civil and Administrative Tribunal (VCAT).</strong></p>
-  ${payment(oc, `LOT${lot.number}`)}
-  ${disputeBlock(oc)}
-  <p class="small muted">Issued under section 32 of the ${ACT}, following the approved form (Final Fee Notice).</p>`;
-  return page(`Final notice — Lot ${lot.number}`, body, oc);
+  const rate = pi.enabled ? Math.min(pi.rate, STATUTORY.penaltyInterestMaxRate) : 0;
+  const daily = Math.round((principal * rate) / 36500);
+  const ref = `LOT${lot.number}`;
+  const interestRow = interest > 0 ? [{ dueDate: date, description: `Interest on overdue fees to ${fmtDate(date)} (${rate}% p.a.)`, _cents: interest }] : [];
+  const body = `${formHead(oc, 'Owners corporation final fee notice', `${ACT} Section 32, Owners Corporations Regulations 2018 and Owners Corporation Rules`, date)}
+  ${invoiceLine(oc, `${ref}-F${date.replace(/-/g, '')}`)}
+  ${fromBlock(oc)}
+  ${toBlock(oc, lot)}
+  <h2>Our records show the following fees/charges/interest have not been paid</h2>
+  <p>All amounts listed include GST unless otherwise specified</p>
+  ${feeTable([...levies, ...interestRow], (l) => (l._cents ?? outstandingCents(l)), principal + interest)}
+  <p><strong>You must pay the overdue fees, charges and interest immediately</strong></p>
+  <p><strong>If payment is not received within 28 days after the date this final notice is given,</strong> the owners corporation intends to take action under Part 11 of the <em>${ACT}</em> to recover the amount due. This includes applying to the Victorian Civil and Administrative Tribunal (VCAT) seeking an order requiring you to pay.</p>
+  <table>${row('Interest will accrue on overdue fees/charges and interest by', `${fmtMoney(daily)} per day until paid.`)}</table>
+  <p>The amount of interest has been calculated in accordance with the current rate under the <em>Penalty Interest Rates Act 1983 (Vic)</em>. This rate is subject to change.</p>
+  ${payment(oc, ref)}
+  ${feeInfo()}`;
+  return page(`Owners corporation final fee notice — Lot ${lot.number}`, body, oc, { form: true });
 }
 
 // ------------------------------------------------------------ meeting notice (s 72 / s 76)
@@ -351,41 +427,69 @@ export function disputeNotice(oc, disputeId, kind, { date = todayIso() } = {}) {
   const d = oc.disputes.find((x) => x.id === disputeId);
   const lot = d.againstLotId ? lotById(oc, d.againstLotId) : null;
   const ev = [...d.events].reverse().find((e) => e.stage === kind) || {};
-  const to = kind === 'no_action'
-    ? (d.raisedByLotId ? `${h(ownerNames(lotById(oc, d.raisedByLotId)))} (${h(lotLabel(oc, d.raisedByLotId))}) — the complainant` : 'The complainant')
-    : `${d.respondent?.kind === 'occupier' ? `${h(d.respondent.name || 'The occupier')}, occupier of` : `${h(ownerNames(lot))}, owner of`} ${h(lotLabel(oc, d.againstLotId))}`;
-  let title; let body;
+  if (kind === 'notice_to_rectify' || kind === 'final_notice') return breachNotice(oc, d, lot, ev, kind, date);
+  const complainant = d.raisedByLotId ? lotById(oc, d.raisedByLotId) : null;
+  const respondentName = d.respondent?.kind === 'occupier' ? (d.respondent.name || 'The occupier') : ownerNames(lot);
+  let title; let body; let to;
   if (kind === 'no_action') {
-    title = 'Notice of Decision Not to Take Action';
+    title = 'Notice of decision not to take action';
+    to = complainant ? `${h(ownerNames(complainant))} (${h(lotLabel(oc, complainant.id))}) — the complainant` : 'The complainant';
     body = `<p>The owners corporation has considered your complaint about <strong>${h(d.subject)}</strong> and has decided not to take action under Part 10 of the ${ACT}, or to apply to VCAT, in respect of the alleged breach.</p>
     <h2>Reasons for the decision (s 154(2))</h2><p>${h(ev.reasons || ev.note || '').replace(/\n/g, '<br>')}</p>
-    <p>You may contact Consumer Affairs Victoria for help, or apply to VCAT yourself in relation to the dispute.</p>
+    <p>You may contact Consumer Affairs Victoria on 1300 55 81 81 for information and advice, or apply to VCAT yourself in relation to the dispute.</p>
     <p class="small muted">Given under section 154 of the ${ACT}.</p>`;
-  } else if (kind === 'notice_to_rectify') {
-    title = 'Notice to Rectify Breach';
-    body = `<div class="box warn"><strong>The owners corporation alleges that you have breached ${d.kind === 'rules' ? 'the rules of the owners corporation' : 'the Owners Corporations Act 2006 or Regulations'}.</strong></div>
-    <h2>The alleged breach (s 155(2))</h2><p>${h(ev.breach || '').replace(/\n/g, '<br>')}</p>
-    <p><strong>You are required to rectify the breach within 28 days after the date of this notice — by ${fmtDate(ev.rectifyBy || addDays(date, 28))}.</strong></p>
-    <p>If the breach is not rectified, the owners corporation may give you a final notice and may then apply to VCAT for an order (s 157).</p>
-    ${ev.copyToOwner ? `<p class="small">A copy of this notice has been given to the lot owner, ${h(ownerNames(lot))} (s 155(4)).</p>` : ''}
-    <p class="small muted">Given under section 155 of the ${ACT}. This notice must be in the approved form — check consumer.vic.gov.au for the current form.</p>`;
-  } else if (kind === 'final_notice') {
-    title = 'Final Notice — Breach';
-    body = `<div class="box warn"><strong>You were given a notice to rectify a breach and the breach has not been rectified.</strong></div>
-    <h2>The breach</h2><p>${h(ev.breach || '').replace(/\n/g, '<br>')}</p>
-    <p><strong>You must rectify the breach within 28 days after the date of this notice — by ${fmtDate(ev.rectifyBy || addDays(date, 28))}.</strong></p>
-    <p><strong>If the breach is not rectified within that time, the owners corporation may decide to apply to VCAT for an order requiring the rectification of the breach.</strong></p>
-    <p class="small muted">Given under section 157 of the ${ACT}, in the approved form.</p>`;
   } else {
-    title = 'Notice of Decision';
-    body = `<p>After the final notice about <strong>${h(d.subject)}</strong>, the owners corporation decided to <strong>${ev.decision === 'vcat' ? 'apply to VCAT for an order requiring the breach to be rectified' : 'take no further action'}</strong>.</p>
+    title = 'Notice of decision after final notice';
+    to = `${h(respondentName)}${lot ? ` (${h(lotLabel(oc, lot.id))})` : ''}${complainant ? ` and ${h(ownerNames(complainant))} (${h(lotLabel(oc, complainant.id))}), the complainant` : ''}`;
+    body = `<p>After the final notice to rectify breach about <strong>${h(d.subject)}</strong>, the owners corporation decided to <strong>${ev.decision === 'vcat' ? 'apply to the Victorian Civil and Administrative Tribunal (VCAT) for an order requiring the breach to be rectified' : 'take no further action'}</strong>.</p>
     ${ev.note ? `<p>${h(ev.note).replace(/\n/g, '<br>')}</p>` : ''}
-    <p class="small muted">Given to the person in breach and to the complainant under section 157(3) of the ${ACT}.</p>`;
+    <p class="small muted">Given to the person to whom the notice was given and to the complainant under section 157(3) of the ${ACT}.</p>`;
   }
   const html = `${letterhead(oc, title, `Notice date<br><strong>${fmtDate(date)}</strong>`)}
   <div class="box"><div class="small muted">To</div><strong>${to}</strong></div>${body}
-  <div class="sig"><div>Secretary, for the owners corporation</div><div>Date</div></div>`;
+  <div class="sig"><div>Signed for the owners corporation</div><div>Date</div></div>`;
   return page(title, html, oc);
+}
+
+/** Notice to rectify breach (s 155) and final notice to rectify breach (s 157) — CAV approved forms. */
+function breachNotice(oc, d, lot, ev, kind, date) {
+  const final = kind === 'final_notice';
+  const occupier = d.respondent?.kind === 'occupier';
+  const name = occupier ? (d.respondent.name || 'The occupier') : ownerNames(lot);
+  const p = oc.profile;
+  const sec = oc.officeHolders?.secretaryLotId ? lotById(oc, oc.officeHolders.secretaryLotId) : null;
+  const title = final ? 'Final notice to rectify breach – owners corporations' : 'Notice to rectify breach – owners corporations';
+  const body = `${formHead(oc, title, final ? `${ACT} Section 157, Owners Corporations Regulations 2018 and Owners Corporation Rules` : `${ACT} Sections 155 and 159D, Owners Corporations Regulations 2018 and Owners Corporation Rules`, date)}
+  ${final ? `<h2>From:</h2><table>${row('Name and plan number of owners corporation', h(`${ocName(oc)} — ${p.planNumber || ''}`))}${row('ABN', h(p.abn || '—'))}</table>` : fromBlock(oc, { full: false })}
+  ${toBlock(oc, lot, { heading: 'To:', name, contact: !final })}
+  ${final ? '<h2>The alleged breach(es) described below have not been rectified</h2>'
+    : `<p><strong>It is alleged you have breached your obligations under the Owners Corporation Rules (the Rules), the <em>${ACT}</em> (the Act) or the Owners Corporations Regulations 2018 (the Regulations).</strong></p>
+  <p><strong>The details of the alleged breach are specified below.</strong></p><h2>Details of alleged breach(es)</h2>`}
+  <table><thead><tr><th>Rules no., section of the Act, Regulations (if known)</th><th>Description of breach(es)</th><th>Date of breach(es) (if known)</th></tr></thead>
+  <tbody><tr><td>${h(ev.breachRef || '')}</td><td>${h(ev.breach || '').replace(/\n/g, '<br>')}</td><td>${ev.breachDate ? fmtDate(ev.breachDate) : ''}</td></tr></tbody></table>
+  <h2>You have 28 days from the date of this notice to rectify the breach(es) by</h2>
+  <p>${h(ev.action || '').replace(/\n/g, '<br>')}</p>
+  ${final ? '<p><strong>If the breach(es) are not rectified within 28 days</strong> the owners corporation may apply to the Victorian Civil and Administrative Tribunal (VCAT) for an order requiring you to rectify the breach.</p>' : ''}
+  <h2>This notice is served by</h2><table>
+  ${row('Signature of person representing owners corporation', '<div style="height:36px"></div>')}
+  ${row('Printed name', h(p.contactName || (sec ? ownerNames(sec) : '')))}
+  ${row('Position/Title', h(p.contactName ? 'Contact person' : 'Secretary'))}
+  ${row('Address', h(address(oc)))}
+  ${row('Contact telephone number', h(p.contactPhone || ''))}</table>
+  ${final ? '' : `<h2>Important information on breaches, complaints and disputes</h2>
+  <p><strong>This page is part of the notice</strong></p>
+  <p>If you believe you did not commit or wish to dispute the alleged breach, you can contact the Owners Corporation who will advise you of the next steps in the internal dispute resolution process.</p>
+  <p>If you are not satisfied with the outcome you can:</p>
+  <ul><li>contact Consumer Affairs Victoria on 1300 55 81 81 or visit the Consumer Affairs Victoria website (consumer.vic.gov.au/contact) for information and advice, or</li>
+  <li>apply directly to the Victorian Civil and Administrative Tribunal (VCAT) to hear your case. For more information on VCAT applications call 1300 01 8228 (1300 01 VCAT) or visit the Victorian Civil and Administrative Tribunal website (vcat.vic.gov.au). Calling this number costs the same as a local call. Additional charges may apply if you call from overseas, on a mobile or payphone.</li></ul>
+  <p>A neighbouring Occupier or Lot Owner may independently apply to VCAT seeking an order to stop the breach of the rules, Act or Regulations before the 28 days of this notice.</p>
+  <p>Your personal information is required by law to be disclosed to resolve the alleged breach.</p>
+  <p>Details of all breaches are required to be reported to lot owners at the annual general meeting.</p>
+  <p>Records of breaches must be kept by the owners corporation for 7 years.</p>
+  <p>If you are a tenant/occupier, the owners corporation has also given a copy of this notice to the lot owner in accordance with section 155 of the <em>${ACT}</em> (the Act).</p>
+  <p><strong>Note:</strong> If this notice is given under section 159D of the Act, the person to whom it is given must rectify the breach if this has not been done so already. The owners corporation may decide to apply to VCAT to resolve a short-stay accommodation dispute in relation to the breach and may seek one or more of the following orders— (i) a prohibition order under section 169D of the Act, (ii) an order for a civil penalty under section 169G of the Act, or (iii) any applicable order which VCAT may make under section 165 of the Act.</p>`}
+`;
+  return page(title, body, oc, { form: true });
 }
 
 // ------------------------------------------------------------ certified consolidated rules (s 142)

@@ -158,7 +158,16 @@ export function lotBalance(oc, lotId, today = todayIso()) {
     overdueCents: sum(overdue, outstandingCents),
     interestCents: sum(levies, (l) => interestCents(oc, l, today)),
     overdueCount: overdue.length,
+    creditCents: lotCreditCents(oc, lotId),
   };
+}
+
+/** Unapplied credit (fees paid in advance) held for a lot. */
+export function creditLeftCents(c) {
+  return c.amountCents - sum(c.applied || [], (a) => a.amountCents) - sum(c.refunded || [], (r) => r.amountCents);
+}
+export function lotCreditCents(oc, lotId) {
+  return sum((oc.credits || []).filter((c) => c.lotId === lotId), creditLeftCents);
 }
 
 export function inArrears(oc, lotId, today = todayIso()) {

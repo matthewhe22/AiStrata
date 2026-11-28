@@ -11,7 +11,7 @@ import {
   tierOf, reqsOf, totals, currentFy, budgetFor, lastAgm, upcomingMeetings, currentInsurance,
   latestInsurance, lotLabel,
 } from './model.js';
-import { levyStatus, outstandingCents } from './levies.js';
+import { levyStatus, outstandingCents, lotCreditCents } from './levies.js';
 import { inForce } from './voting.js';
 import { proceedingsResolutionType } from './commands.js';
 import { addDays, addMonths, addYears, addBusinessDays, daysBetween, todayIso, fmtMoney, financialYear, sum } from './util.js';
@@ -413,6 +413,24 @@ export function buildObligations(oc, today = todayIso()) {
       due: d.nextStepDue || null,
       required: tier !== 5,
       route: 'disputes',
+    });
+  }
+
+  // ---------------------------------------------------------------- owner credits
+  for (const lot of oc.lots) {
+    const credit = lotCreditCents(oc, lot.id);
+    if (credit <= 0) continue;
+    const open = oc.levies.filter((l) => l.lotId === lot.id && !l.voided && outstandingCents(l) > 0 && l.issueDate <= today);
+    if (!open.length) continue;
+    push({
+      key: `credit-${lot.id}-${open.map((l) => l.id).sort()[0]}`,
+      title: `Apply ${fmtMoney(credit)} credit held for ${lotLabel(oc, lot.id)}`,
+      category: 'Money',
+      ref: cite('s28'),
+      why: 'This lot paid in advance or overpaid, and now has fees due. Applying the credit marks them paid so no notices or interest are wrongly issued.',
+      how: 'Levies → the lot card → Apply credit.',
+      due: open.map((l) => l.dueDate).sort()[0],
+      route: 'levies',
     });
   }
 

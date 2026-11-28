@@ -14,7 +14,7 @@ import {
   clone, newId, toCents, assert, OcError, todayIso, financialYear, addDays, addMonths, sum, allocate, fmtMoney,
 } from './util.js';
 import { lotById, tierOf, lotLabel, normalizeOc, budgetFor, budgetTotals, currentFy } from './model.js';
-import { planLevyRun, materialiseLevyRun, outstandingCents, levyStatus, inArrears } from './levies.js';
+import { planLevyRun, materialiseLevyRun, outstandingCents, levyStatus, inArrears, creditLeftCents } from './levies.js';
 import { tally, quorum, inForce, satisfiesType, inArrearsForVote } from './voting.js';
 
 // Commands any member (lot owner) may run — always as their own lot. Everything else needs 'admin'.
@@ -24,7 +24,7 @@ const OWNER_COMMANDS = new Set(['castVote', 'reportMaintenance', 'raiseDispute',
 export const LIMITS = {
   lots: 120, members: 200, budgets: 50, levies: 6000, transactions: 8000, meetings: 300, motions: 1000, proxies: 500,
   insurance: 300, valuations: 100, maintenance: 1500, contracts: 300, ordersNotices: 300, disputes: 500,
-  certificates: 1000, documents: 3000, tasks: 500, emailLog: 600, rulesChanges: 100,
+  certificates: 1000, documents: 3000, tasks: 500, emailLog: 600, rulesChanges: 100, credits: 500,
 };
 
 export const MOTION_CATEGORIES = ['budget', 'expenditure', 'levy', 'interest', 'officers', 'rules', 'insurance', 'legal', 'general'];
@@ -118,7 +118,7 @@ const handlers = {
   // ------------------------------------------------------------ profile & settings
   updateProfile(oc, p) {
     const pr = oc.profile;
-    for (const k of ['name', 'planNumber', 'ocNumber', 'abn', 'contactEmail', 'rules']) if (k in p) pr[k] = str(p[k], 200);
+    for (const k of ['name', 'planNumber', 'ocNumber', 'abn', 'contactEmail', 'contactName', 'contactPhone', 'rules']) if (k in p) pr[k] = str(p[k], 200);
     if ('planNumber' in p) pr.planNumber = pr.planNumber.toUpperCase().replace(/\s+/g, '');
     for (const k of ['gstRegistered', 'servicesOnly', 'hasCommonProperty', 'hasCommonPropertyBuildings', 'multiLevel', 'singleDwellings']) if (k in p) pr[k] = Boolean(p[k]);
     if ('registeredDate' in p) pr.registeredDate = optDate(p.registeredDate, 'Registration date');
@@ -345,11 +345,70 @@ const handlers = {
     return { summary: `Recorded payment of ${fmtMoney(amountCents)} from ${lotLabel(oc, levy.lotId)}` };
   },
 
+  /**
+   * Money received that is more than a lot owes (or paid before fees are raised) is held
+   * as a credit — fees paid in advance — and applied to the lot's fees later.
+   * Cash book: income in the administrative fund, category "Fees paid in advance".
+   */
+  recordCredit(oc, p, ctx) {
+    const lot = find(oc.lots, p.lotId, 'Lot');
+    const amountCents = money(p.amount, 'Credit amount', { allowZero: false });
+    const c = { id: newId('cr'), lotId: lot.id, date: optDate(p.date, 'Date received') || ctx.today, amountCents, ref: str(p.ref, 80), applied: [], refunded: [] };
+    assert(c.date <= ctx.today, 'The date received cannot be in the future');
+    oc.credits.push(c);
+    oc.transactions.push({ id: newId('tx'), date: c.date, type: 'income', fund: 'admin', category: 'Fees paid in advance', payee: lotLabel(oc, lot.id), description: 'Received in advance / overpayment held as credit', amountCents, gstCents: 0, ref: c.ref, creditId: c.id });
+    return { summary: `Held ${fmtMoney(amountCents)} as a credit for ${lotLabel(oc, lot.id)}` };
+  },
+
+  /** Apply a lot's credit to its oldest outstanding fees. */
+  applyCredit(oc, p, ctx) {
+    const lot = find(oc.lots, p.lotId, 'Lot');
+    const at = optDate(p.date, 'Date') || ctx.today;
+    const credits = oc.credits.filter((c) => c.lotId === lot.id && creditLeftCents(c) > 0).sort((a, b) => (a.date < b.date ? -1 : 1));
+    assert(credits.length, `${lotLabel(oc, lot.id)} has no credit to apply`);
+    const open = oc.levies.filter((l) => l.lotId === lot.id && !l.voided && outstandingCents(l) > 0 && l.issueDate <= at)
+      .sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : a.fund === 'admin' ? -1 : 1));
+    assert(open.length, 'There are no fees issued to apply the credit to yet');
+    let total = 0;
+    for (const levy of open) {
+      for (const c of credits) {
+        const take = Math.min(creditLeftCents(c), outstandingCents(levy));
+        if (take <= 0) continue;
+        const payment = { id: newId('pay'), date: at, amountCents: take, method: 'credit', ref: `Credit ${c.ref || c.date}`, creditId: c.id };
+        levy.payments.push(payment);
+        c.applied.push({ levyId: levy.id, paymentId: payment.id, amountCents: take, at });
+        // Reclassify: out of "fees paid in advance" (admin fund) into this fee's fund. Net cash unchanged.
+        oc.transactions.push({ id: newId('tx'), date: at, type: 'income', fund: 'admin', category: 'Fees paid in advance', payee: lotLabel(oc, lot.id), description: `Credit applied to ${levy.description}`, amountCents: -take, gstCents: 0, creditId: c.id, paymentId: payment.id, levyId: levy.id });
+        oc.transactions.push({ id: newId('tx'), date: at, type: 'income', fund: levy.fund, category: levy.special ? 'Special levy' : 'Levies (fees)', payee: lotLabel(oc, lot.id), description: levy.description, amountCents: take, gstCents: oc.profile.gstRegistered ? Math.round(take / 11) : 0, ref: payment.ref, levyId: levy.id, paymentId: payment.id, creditId: c.id });
+        total += take;
+        if (!outstandingCents(levy)) break;
+      }
+    }
+    assert(total > 0, 'Nothing to apply');
+    return { summary: `Applied ${fmtMoney(total)} of credit to ${lotLabel(oc, lot.id)}'s fees` };
+  },
+
+  /** Pay a credit back to the owner. */
+  refundCredit(oc, p, ctx) {
+    const c = find(oc.credits, p.creditId, 'Credit');
+    const left = creditLeftCents(c);
+    const amountCents = p.amount ? money(p.amount, 'Refund', { allowZero: false }) : left;
+    assert(amountCents > 0 && amountCents <= left, `Up to ${fmtMoney(left)} can be refunded`);
+    const at = optDate(p.date, 'Refund date') || ctx.today;
+    c.refunded.push({ at, amountCents });
+    oc.transactions.push({ id: newId('tx'), date: at, type: 'income', fund: 'admin', category: 'Fees paid in advance', payee: lotLabel(oc, c.lotId), description: 'Credit refunded to owner', amountCents: -amountCents, gstCents: 0, creditId: c.id });
+    return { summary: `Refunded ${fmtMoney(amountCents)} credit to ${lotLabel(oc, c.lotId)}` };
+  },
+
   /** Bank import: several payments at once, all or nothing. */
   recordPayments(oc, p, ctx) {
     const entries = Array.isArray(p.entries) ? p.entries : [];
-    assert(entries.length > 0, 'Nothing to record');
-    assert(entries.length <= 200, 'Record up to 200 payments at a time');
+    const credits = Array.isArray(p.credits) ? p.credits : [];
+    assert(entries.length + credits.length > 0, 'Nothing to record');
+    assert(entries.length + credits.length <= 200, 'Record up to 200 payments at a time');
+    for (const [i, c] of credits.entries()) {
+      try { handlers.recordCredit(oc, c, ctx); } catch (err) { throw new OcError(`Credit ${i + 1}: ${err.message}`, err.code || 'invalid'); }
+    }
     let total = 0;
     for (const [i, e] of entries.entries()) {
       try {
@@ -359,7 +418,8 @@ const handlers = {
       }
       total += toCents(e.amount);
     }
-    return { summary: `Recorded ${entries.length} payment${entries.length === 1 ? '' : 's'} totalling ${fmtMoney(total)} from the bank statement` };
+    const held = credits.reduce((n, c) => n + toCents(c.amount), 0);
+    return { summary: `Recorded ${entries.length} payment${entries.length === 1 ? '' : 's'} totalling ${fmtMoney(total)}${held ? ` and held ${fmtMoney(held)} as credit` : ''} from the bank statement` };
   },
 
   recordNotice(oc, p, ctx) {
@@ -428,6 +488,7 @@ const handlers = {
     const tx = find(oc.transactions, p.id, 'Transaction');
     assert(!tx.levyId, 'This entry came from a levy payment — reverse the payment instead');
     assert(!tx.certificateId, 'This entry came from a certificate fee');
+    assert(!tx.creditId, 'This entry belongs to an owner credit — refund or reverse it from Levies');
     oc.transactions = oc.transactions.filter((t) => t.id !== tx.id);
     return { summary: `Deleted ${tx.type} ${fmtMoney(tx.amountCents)} (${tx.date})` };
   },
@@ -437,6 +498,10 @@ const handlers = {
     const pay = find(levy.payments, p.paymentId, 'Payment');
     levy.payments = levy.payments.filter((x) => x.id !== pay.id);
     oc.transactions = oc.transactions.filter((t) => t.paymentId !== pay.id);
+    if (pay.creditId) { // credit goes back to the lot
+      const c = oc.credits.find((x) => x.id === pay.creditId);
+      if (c) c.applied = c.applied.filter((a) => a.paymentId !== pay.id);
+    }
     return { summary: `Reversed payment ${fmtMoney(pay.amountCents)} for ${lotLabel(oc, levy.lotId)}` };
   },
 
@@ -856,6 +921,10 @@ const handlers = {
       const breach = str(p.breach, 2000);
       assert(breach, 'Specify the alleged breach (s 155(2))');
       event.breach = breach;
+      event.breachRef = str(p.breachRef, 120); // rule number / section, if known
+      event.breachDate = p.breachDate ? date(p.breachDate, 'Date of breach') : '';
+      event.action = str(p.action, 1000); // what must be done to rectify
+      assert(event.action, 'Describe what the person must do to rectify the breach (approved form)');
       event.rectifyBy = addDays(at, 28);
       event.copyToOwner = d.respondent?.kind === 'occupier';
       nextStepDue = event.rectifyBy;
@@ -865,6 +934,9 @@ const handlers = {
       assert(ntr, 'A final notice follows a notice to rectify (s 155, s 157)');
       assert(at > ntr.rectifyBy, `The 28 days to rectify run until ${ntr.rectifyBy}; a final notice can be given after that`);
       event.breach = ntr.breach;
+      event.breachRef = ntr.breachRef || '';
+      event.breachDate = ntr.breachDate || '';
+      event.action = str(p.action, 1000) || ntr.action || '';
       event.rectifyBy = addDays(at, 28);
       nextStepDue = event.rectifyBy;
     }

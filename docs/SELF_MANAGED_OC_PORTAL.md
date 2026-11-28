@@ -162,6 +162,8 @@ Four reviews (lot owner, engineer, UX designer, Victorian OC manager) found gaps
 
 Round 2 added email delivery (invites, notices with consent, reminders), the getting-started checklist, grouped and role-specific navigation, and accessibility fixes (dialog focus/trap and focus return, a bug where dialogs re-focused the first field on every keystroke, WCAG AA colour contrast, visible focus rings, skip link, `aria-current`/`aria-expanded`/`aria-pressed`, keyboard tabs, dismissible toasts, mobile drawer with scrim and Escape, documents open with a Print button instead of auto-printing, "Option available" instead of "Overdue" for optional arrears steps, health score never green while something is overdue).
 
+Round 5 aligned the fee, final fee and breach notices with the CAV approved forms (no extra content, OC contact person/phone, breach rule/date/required action), attached a PDF of each statutory notice to emails, and added owner credits: money paid in advance or overpaid is held per lot (cash book category “Fees paid in advance”), applied to the lot's oldest fees with the income moved into the right fund, reversible, and refundable.
+
 Round 4 added Victorian public holidays to business-day deadlines and the bank statement import.
 
 Round 3 added the Part 10 workflow and notices (s 153–157), the rules workflow (s 138–142), the essential safety measures register, repair photos, an accessible confirmation dialog in place of the browser's `confirm()`, and optional Durable Object storage.
@@ -170,10 +172,10 @@ Round 3 added the Part 10 workflow and notices (s 153–157), the rules workflow
 
 - **Concurrency:** on KV alone (no `OC_DO` binding) writes check the version just before saving, which narrows but cannot close the race between two simultaneous editors in different Cloudflare locations. Bind the Durable Object (above) to close it.
 - The essential-safety-measures schedule depends on the occupancy permit or maintenance determination; the portal does not know which measures a building has — copy them in.
-- Emailed notices are HTML emails (no PDF attachment yet); owners without email consent still need a printed copy posted.
+- Owners without email consent still need a printed copy posted. Breach notices (s 155, s 157) can only be given by post or in person (s 158), so the portal prints them but never emails them.
   (the existing `worker/` `send_email` binding could be extended).
 - Business-day deadlines (certificates s 151, the s 89B(3) arrears cut-off) skip weekends and Victorian public holidays (Public Holidays Act 1993), including additional days. Melbourne Cup Day is treated as a holiday (metropolitan Melbourne); the Friday before the AFL Grand Final is listed to 2026 and estimated as the last Friday in September after that — add each year's gazetted date to `GRAND_FINAL_EVE` in `oc-core/src/util.js`.
-- Approved forms (fee notice, final notice, notice to rectify) follow the sections' required
-  content; check CAV for the current form layouts and update `FEE_UNIT` each 1 July.
-- Bank feeds are not connected. Payments can be imported from a bank CSV export (Levies → Import bank statement): deposits are matched by the `LOT<n>` reference or by amount, reviewed, then recorded in one step. Overpayments are not stored as credits.
+- The fee notice, final fee notice, notice to rectify breach and final notice to rectify breach reproduce the wording of the CAV approved forms (checked November 2026: OC 1, OC 2 and the two breach notices) and carry nothing extra — CAV says a notice that differs from the approved form may be invalid. Re-check consumer.vic.gov.au if CAV revises a form, and update `FEE_UNIT` each 1 July.
+- PDF attachments are rendered by a small built-in layout engine (`website/functions/api/_lib/pdf.js`, using pdf-lib) that understands only the portal's own document HTML; characters outside the standard PDF fonts (e.g. ≥, →, non-Latin scripts) are substituted.
+- Bank feeds are not connected. Payments can be imported from a bank CSV export (Levies → Import bank statement): deposits are matched by the `LOT<n>` reference or by amount, reviewed, then recorded in one step; anything above what a lot owes can be held as a credit.
 - Multi-OC plans (OC1/OC2…) are modelled as separate OCs in the portal.

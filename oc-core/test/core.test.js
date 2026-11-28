@@ -455,9 +455,14 @@ test('documents carry the statutory content', () => {
   const owing = demo.levies.filter((l) => l.lotId === lot3.id && oc.outstandingCents(l) > 0 && l.issueDate <= TODAY).map((l) => l.id);
   const fee = oc.docs.feeNotice(demo, lot3.id, owing);
   assert.match(fee, /within 28 days after the date of this notice/);
-  assert.match(fee, /10% per annum/);
-  assert.match(fee, /dispute resolution process/i);
+  assert.match(fee, /<h1>Owners corporation fee notice<\/h1>/);
+  assert.match(fee, /Annual interest rate<\/th><td>10 %/);
+  assert.match(fee, /National Debt Helpline on 1800 007 007/);
+  assert.match(fee, /internal dispute resolution process/i);
+  assert.doesNotMatch(fee, /AiStrata/, 'approved forms carry no extra information');
   const fin = oc.docs.finalNotice(demo, lot3.id, owing);
+  assert.match(fin, /<h1>Owners corporation final fee notice<\/h1>/);
+  assert.match(fin, /You must pay the overdue fees, charges and interest immediately/);
   assert.match(fin, /Part 11/);
   assert.match(fin, /per day/);
   const agm = demo.meetings[0];
@@ -502,7 +507,8 @@ test('Part 10: grievance first, reasons for no action, 28-day notices, final dec
   assert.throws(() => t.run('advanceDispute', { id, stage: 'decision', decision: 'act' }, admin('2026-01-11')), /reasonable grounds/);
   t.run('advanceDispute', { id, stage: 'decision', decision: 'act', grounds: 'Three logged complaints' }, admin('2026-01-11'));
   assert.throws(() => t.run('advanceDispute', { id, stage: 'notice_to_rectify' }, admin('2026-01-12')), /s 155\(2\)/);
-  t.run('advanceDispute', { id, stage: 'notice_to_rectify', breach: 'Model rule 1.1 — noise' }, admin('2026-01-12'));
+  assert.throws(() => t.run('advanceDispute', { id, stage: 'notice_to_rectify', breach: 'Noise' }, admin('2026-01-12')), /rectify the breach/);
+  t.run('advanceDispute', { id, stage: 'notice_to_rectify', breach: 'Car parked across the common driveway', breachRef: 'Model rule 2.2', breachDate: '2026-01-04', action: 'Stop parking on the common driveway' }, admin('2026-01-12'));
   let d = t.get().disputes.find((x) => x.id === id);
   const ntr = d.events.at(-1);
   assert.equal(ntr.rectifyBy, '2026-02-09');
@@ -516,10 +522,15 @@ test('Part 10: grievance first, reasons for no action, 28-day notices, final dec
   t.run('advanceDispute', { id, stage: 'vcat' }, admin('2026-03-12'));
 
   const notice = oc.docs.disputeNotice(t.get(), id, 'notice_to_rectify', { date: '2026-01-12' });
-  assert.match(notice, /Notice to Rectify/);
+  assert.match(notice, /<h1>Notice to rectify breach – owners corporations<\/h1>/);
   assert.match(notice, /T\. Tenant/);
-  assert.match(notice, /s 155\(4\)/);
-  assert.match(oc.docs.disputeNotice(t.get(), id, 'final_notice'), /may decide to apply to VCAT/);
+  assert.match(notice, /Model rule 2\.2/);
+  assert.match(notice, /Stop parking on the common driveway/);
+  assert.match(notice, /copy of this notice to the lot owner/);
+  assert.doesNotMatch(notice, /AiStrata/, 'approved form carries no extra information');
+  const fn = oc.docs.disputeNotice(t.get(), id, 'final_notice');
+  assert.match(fn, /have not been rectified/);
+  assert.match(fn, /may apply to the Victorian Civil and Administrative Tribunal/);
 
   // no-action path needs reasons (s 154)
   const id2 = t.run('raiseDispute', { subject: 'Bins', raisedByLotId: l1 }, admin('2026-04-01')).id;
@@ -640,4 +651,37 @@ test('bank CSV: reads CBA and headed formats, matches by reference then amount, 
   assert.throws(() => t.run('recordPayments', { entries: [{ levyId: m3[0].allocations[0].levyId, amount: '1.00', date: '2026-08-09' }, { levyId: 'nope', amount: '1', date: '2026-08-09' }] }, admin('2026-08-10')), /Line 2/);
   assert.equal(t.get().version, before);
   assert.ok(oc.readBankCsv('hello,world\n').error);
+});
+
+// ------------------------------------------------------------ owner credits
+test('overpayments are held as credit, applied to later fees and reconcile', () => {
+  const t = threeLotOc();
+  approvedBudget(t);
+  t.run('raiseFees', { budgetId: t.get().budgets[0].id }, admin('2026-06-25'));
+  const lot = t.ids[0];
+  t.run('recordCredit', { lotId: lot, amount: '5000.00', date: '2026-06-26', ref: 'Prepaid' }, admin('2026-06-26'));
+  let o = t.get();
+  assert.equal(oc.lotBalance(o, lot, '2026-06-26').creditCents, 500000);
+  assert.ok(oc.buildObligations(o, '2026-07-02').some((x) => x.key.startsWith(`credit-${lot}`)));
+  t.run('applyCredit', { lotId: lot, date: '2026-07-02' }, admin('2026-07-02'));
+  o = t.get();
+  const q1 = o.levies.filter((l) => l.lotId === lot && l.issueDate <= '2026-07-02');
+  assert.ok(q1.every((l) => oc.outstandingCents(l) === 0), 'issued fees paid from the credit');
+  const left = oc.lotBalance(o, lot, '2026-07-02').creditCents;
+  assert.equal(left, 500000 - q1.reduce((n, l) => n + l.amountCents, 0));
+  assert.deepEqual(oc.checkInvariants(o).filter((i) => i.severity === 'error'), []);
+  // cash: only the original receipt; per-fund income moved into the fees' funds
+  const fb = oc.fundBalances(o, '2026-07-02');
+  assert.equal(fb.admin + fb.maintenance, 500000);
+  // reversing an applied payment returns the credit
+  const l1 = q1[0];
+  t.run('reversePayment', { levyId: l1.id, paymentId: l1.payments[0].id }, admin('2026-07-03'));
+  assert.equal(oc.lotBalance(t.get(), lot, '2026-07-03').creditCents, left + l1.amountCents);
+  // refund the rest
+  const cr = t.get().credits[0];
+  t.run('refundCredit', { creditId: cr.id }, admin('2026-07-04'));
+  assert.equal(oc.lotBalance(t.get(), lot, '2026-07-04').creditCents, 0);
+  assert.throws(() => t.run('refundCredit', { creditId: cr.id, amount: '1' }, admin('2026-07-04')), /Up to/);
+  assert.throws(() => t.run('deleteTransaction', { id: t.get().transactions.find((x) => x.creditId).id }), /credit/);
+  assert.deepEqual(oc.checkInvariants(t.get()).filter((i) => i.severity === 'error'), []);
 });

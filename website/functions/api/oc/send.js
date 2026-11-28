@@ -15,6 +15,7 @@ import { json } from '../_lib/auth.js';
 import { requireMember, viewFor, saveOcIfUnchanged, errorResponse, rateLimit } from '../_lib/oc-store.js';
 import { readJson, methodNotAllowed } from '../_lib/oc-http.js';
 import { sendEmail, emailConfigured, simpleEmail, esc } from '../_lib/email.js';
+import { htmlToPdf, toBase64 } from '../_lib/pdf.js';
 import { applyCommand, docs, noticeRecipients, lotLabel, todayIso, OcError } from '../../../../oc-core/src/index.js';
 
 function siteUrl(env, request) {
@@ -105,6 +106,17 @@ export const onRequestPost = async ({ request, env }) => {
     }
 
     if (!messages.length) throw new OcError('No one in this group has agreed to receive notices by email — print and post them instead.', 'needs_post');
+
+    // Statutory documents also go as a PDF attachment (printable, and a fixed copy for the owner's records).
+    const pdfCache = new Map();
+    for (const msg of messages) {
+      if (kind === 'invite' || !msg.html) continue;
+      if (!pdfCache.has(msg.html)) {
+        try { pdfCache.set(msg.html, toBase64(await htmlToPdf(msg.html, { title: msg.subject }))); } catch (err) { console.error('PDF render failed', err); pdfCache.set(msg.html, null); }
+      }
+      const content = pdfCache.get(msg.html);
+      if (content) msg.attachments = [{ filename: `${msg.subject.split(' — ')[0].replace(/[^\w ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'notice'}.pdf`, content }];
+    }
 
     const entries = [];
     for (const msg of messages) {

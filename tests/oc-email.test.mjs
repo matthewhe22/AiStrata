@@ -86,6 +86,11 @@ test('email: invites, consent-based notices, legal gating, digest', async () => 
   oc = r.body.oc;
   assert.deepEqual(outbox.at(-1).to, ['ann@x.com']);
   assert.match(outbox.at(-1).html, /within 28 days after the date of this notice/);
+  // …with the notice attached as a PDF
+  const att = outbox.at(-1).attachments;
+  assert.equal(att.length, 1);
+  assert.match(att[0].filename, /^fee-notice\.pdf$/);
+  assert.equal(Buffer.from(att[0].content, 'base64').subarray(0, 5).toString(), '%PDF-');
   assert.ok(oc.levies.filter((l) => lot1Fees.includes(l.id)).every((l) => l.notices.some((n) => n.type === 'fee' && n.method === 'email')));
 
   // Ballot notice: emailed to consenting lots, the rest flagged for post.

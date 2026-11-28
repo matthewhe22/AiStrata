@@ -33,9 +33,11 @@ function BankImportModal({ onClose }) {
   const set = (key, patch) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const chosen = (rows || []).filter((r) => r.include && r.lotId);
   const plan = allocateDeposits(oc, chosen.map((r) => ({ lotId: r.lotId, amountCents: r.row.amountCents, date: r.row.date, ref: r.row.description.slice(0, 80) })));
+  const [holdCredit, setHoldCredit] = useState(true);
+  const credits = holdCredit ? plan.leftovers.map(({ index, leftoverCents }) => ({ lotId: chosen[index].lotId, amount: (leftoverCents / 100).toFixed(2), date: chosen[index].row.date, ref: chosen[index].row.description.slice(0, 80) })) : [];
   const submit = async () => {
-    if (!plan.entries.length) throw new Error('Tick at least one deposit with a lot.');
-    await run('recordPayments', { entries: plan.entries });
+    if (!plan.entries.length && !credits.length) throw new Error('Tick at least one deposit with a lot.');
+    await run('recordPayments', { entries: plan.entries, credits });
   };
   return (
     <FormModal wide title="Import bank statement" submitLabel={`Record ${chosen.length} payment${chosen.length === 1 ? '' : 's'}`} onClose={onClose} onSubmit={submit}>
@@ -64,9 +66,37 @@ function BankImportModal({ onClose }) {
             );
           })}</tbody>
         </table>
-        {plan.leftovers.length > 0 && <p className="small red">Some deposits are more than the lot owes; only what is owing is recorded. Record the extra as a credit by hand (Money → cash book) or ask the owner.</p>}
+        {plan.leftovers.length > 0 && <Check checked={holdCredit} onChange={setHoldCredit} label={`Hold the extra ${fmtMoney(sum(plan.leftovers, (l) => l.leftoverCents))} as a credit for the lot (applied to its next fees)`} />}
         <p className="small">To record: <strong>{fmtMoney(sum(plan.entries, (e) => Math.round(Number(e.amount) * 100)))}</strong> across {plan.entries.length} fee instalment{plan.entries.length === 1 ? '' : 's'}.</p>
       </div>}
+    </FormModal>
+  );
+}
+
+function CreditModal({ lotId, onClose }) {
+  const { oc, run, today } = useOc();
+  const [f, setF] = useState({ lotId, amount: '', date: today, ref: '' });
+  const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <FormModal title={`Money received in advance — ${lotLabel(oc, lotId)}`} onClose={onClose} onSubmit={() => run('recordCredit', f)}>
+      <p className="field-wide muted small">Use this for money that is not for a fee already issued — an overpayment, or fees paid early. It is held as a credit for the lot and applied to its fees later.</p>
+      <Field label="Amount ($)"><Input value={f.amount} onChange={set('amount')} inputMode="decimal" /></Field>
+      <Field label="Date received"><Input type="date" value={f.date} onChange={set('date')} /></Field>
+      <Field label="Reference" wide><Input value={f.ref} onChange={set('ref')} /></Field>
+    </FormModal>
+  );
+}
+
+function RefundModal({ lotId, onClose }) {
+  const { oc, run, today } = useOc();
+  const open = (oc.credits || []).filter((c) => c.lotId === lotId).map((c) => ({ ...c, left: c.amountCents - c.applied.reduce((n, a) => n + a.amountCents, 0) - c.refunded.reduce((n, r) => n + r.amountCents, 0) })).filter((c) => c.left > 0);
+  const [f, setF] = useState({ creditId: open[0]?.id || '', amount: '', date: today });
+  const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <FormModal title={`Refund credit — ${lotLabel(oc, lotId)}`} onClose={onClose} submitLabel="Record refund" onSubmit={() => run('refundCredit', { ...f, amount: f.amount || undefined })}>
+      <Field label="Credit" wide><Select value={f.creditId} onChange={set('creditId')} options={open.map((c) => [c.id, `${fmtMoney(c.left)} left — received ${c.date}${c.ref ? ` (${c.ref})` : ''}`])} /></Field>
+      <Field label="Amount ($)" hint="Leave blank to refund all of it"><Input value={f.amount} onChange={set('amount')} inputMode="decimal" /></Field>
+      <Field label="Date paid back"><Input type="date" value={f.date} onChange={set('date')} /></Field>
     </FormModal>
   );
 }
@@ -78,7 +108,7 @@ export function LeviesPage() {
 }
 
 function AdminLevies() {
-  const { oc, today, role, run } = useOc();
+  const { oc, today, role, run, toast } = useOc();
   const [filter, setFilter] = useState('attention');
   const [modal, setModal] = useState(null);
   const fy = currentFy(oc, today);
@@ -112,6 +142,12 @@ function AdminLevies() {
               {b.overdueCents > 0 && <div className="lotcard-n red"><span>Overdue</span><Money cents={b.overdueCents} /></div>}
               {b.interestCents > 0 && <div className="lotcard-n"><span>Interest accrued</span><Money cents={b.interestCents} /></div>}
               <div className="lotcard-n muted"><span>Paid to date</span><Money cents={b.paidCents} /></div>
+              {b.creditCents > 0 && <div className="lotcard-n"><span>Credit held</span><Money cents={b.creditCents} /></div>}
+              {isAdmin(role) && <div className="row wrap" style={{ marginTop: 8 }}>
+                {b.creditCents > 0 && b.balanceCents > 0 && <Button size="sm" kind="primary" onClick={() => run('applyCredit', { lotId: lot.id }).catch((e) => toast(e.message, 'err'))}>Apply credit</Button>}
+                <Button size="sm" onClick={() => setModal({ type: 'credit', lotId: lot.id })}>Paid in advance…</Button>
+                {(oc.credits || []).some((c) => c.lotId === lot.id && c.amountCents - c.applied.reduce((n, a) => n + a.amountCents, 0) - c.refunded.reduce((n, r) => n + r.amountCents, 0) > 0) && <Button size="sm" onClick={() => setModal({ type: 'refund', lotId: lot.id })}>Refund credit</Button>}
+              </div>}
             </div>
           );
         })}
@@ -143,6 +179,8 @@ function AdminLevies() {
       {modal?.type === 'pay' && <PaymentModal levy={modal.levy} onClose={() => setModal(null)} />}
       {modal?.type === 'notice' && <NoticeModal levy={modal.levy} kind={modal.kind} onClose={() => setModal(null)} />}
       {modal?.type === 'raise' && <RaiseModal budget={budget} onClose={() => setModal(null)} />}
+      {modal?.type === 'credit' && <CreditModal lotId={modal.lotId} onClose={() => setModal(null)} />}
+      {modal?.type === 'refund' && <RefundModal lotId={modal.lotId} onClose={() => setModal(null)} />}
       {modal?.type === 'bank' && <BankImportModal onClose={() => setModal(null)} />}
       {modal?.type === 'special' && <SpecialLevyModal onClose={() => setModal(null)} />}
       {modal?.type === 'waiver' && <WaiverModal levy={modal.levy} onClose={() => setModal(null)} />}
@@ -296,6 +334,7 @@ function OwnerLevies() {
         <Stat label="Balance owing" value={fmtMoney(Math.max(0, bal.balanceCents))} tone={bal.overdueCents ? 'red' : 'green'} sub={bal.overdueCents ? `${fmtMoney(bal.overdueCents)} overdue` : 'Nothing overdue'} />
         <Stat label="Paid to date" value={fmtMoney(bal.paidCents)} />
         {bal.interestCents > 0 && <Stat label="Interest accrued" value={fmtMoney(bal.interestCents)} sub="On overdue fees (s 29)" />}
+        {bal.creditCents > 0 && <Stat label="Credit held" value={fmtMoney(bal.creditCents)} sub="Paid in advance — applied to your next fees" />}
       </div>
       <Card title="How to pay">
         {b.account ? (

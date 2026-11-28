@@ -2,7 +2,7 @@
 //
 // Provider: Resend (https://resend.com) over plain fetch —
 //   POST https://api.resend.com/emails  Authorization: Bearer <RESEND_API_KEY>
-//   { from, to: [..], subject, html, text }
+//   { from, to: [..], subject, html, text, attachments: [{ filename, content (base64) }] }
 // Cloudflare Email Routing's send_email binding cannot be used: it only delivers
 // to addresses pre-verified in the account, so it cannot reach lot owners.
 //
@@ -20,12 +20,13 @@ export function emailConfigured(env) {
 const isEmail = (v) => typeof v === 'string' && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(v);
 
 /** Send one message. Returns { ok, id?, error? } — never throws for delivery failures. */
-export async function sendEmail(env, { to, subject, html, text }) {
+export async function sendEmail(env, { to, subject, html, text, attachments }) {
+  const files = (attachments || []).slice(0, 5).map((a) => ({ filename: String(a.filename).replace(/[^\w.\- ]+/g, '_').slice(0, 100), content: a.content }));
   const recipients = (Array.isArray(to) ? to : [to]).filter(isEmail).slice(0, 10);
   if (!recipients.length) return { ok: false, error: 'No valid recipient' };
   const safeSubject = String(subject || '').replace(/[\r\n]+/g, ' ').slice(0, 200);
   if (Array.isArray(env.EMAIL_OUTBOX)) {
-    env.EMAIL_OUTBOX.push({ to: recipients, subject: safeSubject, html, text });
+    env.EMAIL_OUTBOX.push({ to: recipients, subject: safeSubject, html, text, attachments: files });
     return { ok: true, id: `dev-${env.EMAIL_OUTBOX.length}` };
   }
   if (!emailConfigured(env)) throw new OcError('Email is not set up for this portal yet (RESEND_API_KEY / EMAIL_FROM). Print the notice and send it yourself.', 'email_not_configured', 503);
@@ -33,7 +34,7 @@ export async function sendEmail(env, { to, subject, html, text }) {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: env.EMAIL_FROM, to: recipients, subject: safeSubject, html, text }),
+      body: JSON.stringify({ from: env.EMAIL_FROM, to: recipients, subject: safeSubject, html, text, ...(files.length && { attachments: files }) }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return { ok: false, error: data?.message || `Email provider error ${res.status}` };

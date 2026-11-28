@@ -170,7 +170,7 @@ export function viewFor(oc, member) {
     createdAt: oc.createdAt,
     updatedAt: oc.updatedAt,
     restricted: true,
-    profile: pick(oc.profile, ['name', 'planNumber', 'ocNumber', 'address', 'abn', 'gstRegistered', 'registeredDate', 'servicesOnly', 'hasCommonProperty', 'hasCommonPropertyBuildings', 'multiLevel', 'singleDwellings', 'insuranceArrangements', 'rules', 'rulesRecordedDate', 'bank', 'contactEmail']),
+    profile: pick(oc.profile, ['name', 'planNumber', 'ocNumber', 'address', 'abn', 'gstRegistered', 'registeredDate', 'servicesOnly', 'hasCommonProperty', 'hasCommonPropertyBuildings', 'multiLevel', 'singleDwellings', 'insuranceArrangements', 'rules', 'rulesRecordedDate', 'bank', 'contactEmail', 'contactName', 'contactPhone']),
     settings: oc.settings,
     lots: oc.lots.map((l) => (own(l.id)
       ? { ...l }
@@ -192,6 +192,7 @@ export function viewFor(oc, member) {
     maintenance: oc.maintenance.map((w) => { const { reportedBy, ...rest } = w; return { ...rest, mine: reportedBy === member.userId }; }),
     contracts: oc.contracts,
     ordersNotices: oc.ordersNotices,
+    credits: (oc.credits || []).filter((c) => own(c.lotId)),
     rulesChanges: oc.rulesChanges || [],
     esm: oc.esm,
     disputes: oc.disputes.filter((d) => own(d.raisedByLotId) || own(d.againstLotId)).map((d) => { const { raisedBy, ...rest } = d; return rest; }),

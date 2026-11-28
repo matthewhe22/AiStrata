@@ -6,7 +6,7 @@
 import { sum } from './util.js';
 import { STATUTORY, CERT_FEES, feeCapCents } from './law.js';
 import { budgetTotals } from './model.js';
-import { paidCents } from './levies.js';
+import { paidCents, creditLeftCents } from './levies.js';
 import { financialStatement } from './finance.js';
 
 export function checkInvariants(oc) {
@@ -41,6 +41,9 @@ export function checkInvariants(oc) {
     for (const p of l.payments || []) {
       if (!oc.transactions.some((t) => t.paymentId === p.id)) add('payment_not_in_cashbook', `Payment ${p.id} is not in the cash book`);
     }
+  }
+  for (const c of oc.credits || []) {
+    if (creditLeftCents(c) < 0) add('credit_overapplied', `Credit ${c.id} has been applied or refunded beyond its amount`);
   }
   const seen = new Set();
   for (const t of oc.transactions.filter((x) => x.type === 'expense' && x.invoiceNo)) {

@@ -33,6 +33,8 @@ export function emptyOc({ id = newId('oc'), now = new Date().toISOString() } = {
       rulesRecordedDate: '',
       bank: { name: '', bsb: '', account: '' },
       contactEmail: '',
+      contactName: '', // contact person shown on approved-form notices
+      contactPhone: '',
     },
     settings: {
       fyEnd: '06-30',
@@ -61,6 +63,7 @@ export function emptyOc({ id = newId('oc'), now = new Date().toISOString() } = {
     contracts: [],
     ordersNotices: [],
     disputes: [],
+    credits: [], // fees paid in advance / overpayments: { id, lotId, date, amountCents, ref, applied: [{ levyId, paymentId, amountCents, at }], refunded: [{ at, amountCents }] }
     rulesChanges: [], // s 138–142: { id, title, change, consolidated, status: proposed|passed|lodged|recorded, ... }
     esm: { buildingClass: '', builtBefore1994: false, anniversary: '', items: [], reports: [] }, // Building Regulations 2018 Pt 15
     certificates: [],

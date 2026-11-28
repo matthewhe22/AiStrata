@@ -31,6 +31,8 @@ export function buildDemoOc(today = todayIso()) {
     hasCommonPropertyBuildings: true,
     rules: 'model',
     contactEmail: 'wattlegrove.oc@example.com',
+    contactName: 'Priya Raman (secretary)',
+    contactPhone: '0400 000 000',
     bank: { name: 'Owners Corporation 1 PS812345X', bsb: '063-000', account: '1234 5678' },
   }, firstDay);
   run('updateSettings', { feeFrequency: 'quarterly', openingBalance: { date: prevFy.start, admin: '4250.00', maintenance: '0' } }, firstDay);
