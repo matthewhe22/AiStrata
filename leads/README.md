@@ -29,7 +29,7 @@ Current numbers are regenerated on every build in [`data/SUMMARY.md`](data/SUMMA
 | **A** | Registered, residential planning zone verified, all lot addresses resolved |
 | **B** | As A but zone not yet verified (run the `zones` stage to promote to A / demote to X) |
 | **C** | Needs review: stacked lots, reserves/roads, mixed zone (e.g. C1Z, PRZ), unresolved addresses, some shop/factory unit types |
-| **P** | Pipeline: parcels still `Proposed`; the OC does not exist yet (target the developer/builder) |
+| **P** | Pipeline: parcels still `Proposed`; the OC does not exist yet (target the developer/builder). Not zone-screened. |
 | **X** | Excluded: industrial / public-use / rural zone, or most lots are shops, factories, warehouses, offices or car spaces |
 
 "Qualified" = tiers **A + B**.
@@ -83,6 +83,24 @@ python3 -I leads/build_vic_oc_leads.py all --min-lots 2 # widen to 2-lot OCs (du
 ```
 
 Raw responses are cached in `leads/data/raw/` (git-ignored) and `build` reads only the batches listed in its manifest, so a pilot can never contaminate a full build.
+
+## Example queries
+
+```bash
+gunzip -k leads/data/strata_leads.sqlite.gz && sqlite3 leads/data/strata_leads.sqlite
+```
+```sql
+-- Where to start: suburbs with the most qualified plans, and how many are new
+SELECT suburb, postcode, COUNT(*) plans, SUM(n_lots) lots
+FROM qualified_plans GROUP BY 1,2 ORDER BY plans DESC LIMIT 20;
+
+-- 5-6 lot plans in one LGA, newest plan numbers first (candidates for a pilot mail-out)
+SELECT plan_number, street_address, suburb, n_lots, zone_code
+FROM plans WHERE tier = 'A' AND n_lots >= 5 AND lga_name = 'Darebin' ORDER BY plan_seq DESC LIMIT 50;
+
+-- Every lot address in one plan (the mail-merge list for a letterbox drop)
+SELECT unit_address FROM lots WHERE plan_number = 'PS732626' ORDER BY lot_number;
+```
 
 ## Key columns
 

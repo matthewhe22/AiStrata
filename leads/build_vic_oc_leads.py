@@ -68,7 +68,7 @@ PLAN_BATCH = 300       # plans per parcel request
 LINK_BATCH = 600       # parcels per join-table request
 ADDR_BATCH = 800       # properties per address request
 FETCH_WORKERS = 4      # polite concurrency
-ZONE_WORKERS = 6
+ZONE_WORKERS = 10
 
 PARCEL_PROPS = [
     "parcel_pfi", "parcel_spi", "parcel_plan_number", "parcel_lot_number",
@@ -427,6 +427,17 @@ def stage_lga_names(codes) -> None:
 
 
 # ============================================================== zones stage ==
+ZONE_FIELDS = ["plan_number", "zone_code", "zone_description", "lga"]
+
+
+def read_zone_rows(path: Path) -> list[dict]:
+    """Complete zone rows only; a torn final line (after a kill) is dropped and simply re-fetched."""
+    if not path.exists():
+        return []
+    return [r for r in read_csv(path)
+            if r.get("plan_number") and all(r.get(k) is not None for k in ZONE_FIELDS)]
+
+
 def stage_zones(args) -> None:
     db = DATA / "strata_leads.sqlite"
     if not db.exists():
@@ -436,39 +447,56 @@ def stage_zones(args) -> None:
                        " ORDER BY plan_number").fetchall()
     con.close()
     out = RAW / "zones.csv"
-    done = {r["plan_number"] for r in read_csv(out)} if out.exists() else set()
+    existing = read_zone_rows(out)
+    write_csv(out, existing, ZONE_FIELDS)  # normalise first: drops any torn last line from a killed run
+    done = {r["plan_number"] for r in existing}
     todo = [t for t in todo if t[0] not in done]
     if args.limit:
         todo = todo[: args.limit]
     print(f"zone lookups to do: {len(todo):,} (workers={ZONE_WORKERS})", flush=True)
-    lock, buf, n, t0 = threading.Lock(), [], [0], time.time()
-    fields = ["plan_number", "zone_code", "zone_description", "lga"]
-    existing = read_csv(out) if out.exists() else []
+    buf, n, failed, t0 = [], 0, 0, time.time()
 
-    def flush():
-        write_csv(out, existing + buf, fields)
+    def flush():  # append-only, so a kill loses at most the last <100 lookups
+        if buf:
+            with open(out, "a", newline="", encoding="utf-8") as fh:
+                csv.DictWriter(fh, fieldnames=ZONE_FIELDS).writerows(buf)
+            buf.clear()
 
     def one(t):
         plan, lat, lon = t
-        # NB: this layer expects POINT(lat lon) (EPSG:4326 axis order) -- verified on a known plan.
-        txt = _request(_params("plan_zone", f"INTERSECTS(geom, POINT({lat} {lon}))",
-                               ["zone_code", "zone_description", "lga"], "csv", count=1))
+        try:
+            # NB: this layer expects POINT(lat lon) (EPSG:4326 axis order) -- verified on a known plan.
+            txt = _request(_params("plan_zone", f"INTERSECTS(geom, POINT({lat} {lon}))",
+                                   ["zone_code", "zone_description", "lga"], "csv", count=1))
+        except WfsError:
+            return None  # leave it un-recorded; the next run retries it
         rows = list(csv.DictReader(io.StringIO(txt)))
         r = rows[0] if rows else {}
         return {"plan_number": plan, "zone_code": r.get("zone_code", ""),
                 "zone_description": r.get("zone_description", ""), "lga": r.get("lga", "")}
 
-    with ThreadPoolExecutor(max_workers=ZONE_WORKERS) as ex:
+    ex = ThreadPoolExecutor(max_workers=ZONE_WORKERS)
+    try:
         for fut in as_completed([ex.submit(one, t) for t in todo]):
             row = fut.result()
-            with lock:
+            n += 1
+            if row is None:
+                failed += 1
+            else:
                 buf.append(row)
-                n[0] += 1
-                if n[0] % 250 == 0:
-                    flush()
-                    rate = n[0] / (time.time() - t0)
-                    print(f"  zones {n[0]:,}/{len(todo):,}  ({rate:0.1f}/s)", flush=True)
-    flush()
+            if len(buf) >= 100:
+                flush()
+            if n % 500 == 0:
+                print(f"  zones {n:,}/{len(todo):,}  ({n / (time.time() - t0):0.1f}/s, {failed} failed)", flush=True)
+    except BaseException:
+        ex.shutdown(wait=False, cancel_futures=True)  # don't churn through the queue after an abort
+        raise
+    finally:
+        flush()
+    ex.shutdown(wait=True)
+    if failed:
+        print(f"{failed} lookups failed; re-run `zones` to retry them.", flush=True)
+        sys.exit(2)
     print("zones complete; re-run `build` to merge.", flush=True)
 
 
@@ -512,7 +540,7 @@ def stage_build(args) -> None:
             addr[a["property_pfi"]] = a
     lga_names = {r["lga_code"]: r["lga"] for r in read_csv(RAW / "lga_names.csv")} \
         if (RAW / "lga_names.csv").exists() else {}
-    zones = {r["plan_number"]: r for r in read_csv(RAW / "zones.csv")} if (RAW / "zones.csv").exists() else {}
+    zones = {r["plan_number"]: r for r in read_zone_rows(RAW / "zones.csv")}
 
     lots_out, plans_out = [], []
     for plan, p in sorted(cands.items()):
@@ -737,6 +765,12 @@ def selftest() -> None:
                       "locality_name": "CAULFIELD NORTH", "postcode": "3161"}) == "23-25 Narong Road"
     assert street_of({"ezi_address": "16 LEILA STREET PRAHRAN 3181", "locality_name": "PRAHRAN", "postcode": "3181",
                       "house_number_1": "16", "road_name": "LEILA", "road_type": "STREET"}) == "16 Leila Street"
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:  # a killed run can leave a torn last line
+        zp = Path(td) / "zones.csv"
+        zp.write_text("plan_number,zone_code,zone_description,lga\nPS1,GRZ1,General Residential Zone,X\n"
+                      "PS2,NRZ1,Neighbourhood Res", encoding="utf-8")
+        assert [r["plan_number"] for r in read_zone_rows(zp)] == ["PS1"]
     print("selftest OK")
 
 
