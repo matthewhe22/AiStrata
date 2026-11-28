@@ -54,7 +54,7 @@ export function SetupWizard({ user, onCreate, onCancel }) {
   return (
     <div className="landing">
       <div className="landing-card wizard">
-        <div className="brand"><span className="logo">Ai</span><span>AiStrata</span></div>
+        <div className="brand"><img className="logo" src="/logo-180.png" alt="" width="28" height="28" /><span>Strata<span className="brand-accent">Flow</span> Portal</span></div>
         <ol className="steps">{['Owners corporation', 'Lots & owners', 'Money'].map((s, i) => <li key={s} className={i === step ? 'on' : i < step ? 'done' : ''}>{s}</li>)}</ol>
 
         {step === 0 && (

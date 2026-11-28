@@ -459,7 +459,7 @@ test('documents carry the statutory content', () => {
   assert.match(fee, /Annual interest rate<\/th><td>10 %/);
   assert.match(fee, /National Debt Helpline on 1800 007 007/);
   assert.match(fee, /internal dispute resolution process/i);
-  assert.doesNotMatch(fee, /AiStrata/, 'approved forms carry no extra information');
+  assert.doesNotMatch(fee, /StrataFlow/, 'approved forms carry no extra information');
   const fin = oc.docs.finalNotice(demo, lot3.id, owing);
   assert.match(fin, /<h1>Owners corporation final fee notice<\/h1>/);
   assert.match(fin, /You must pay the overdue fees, charges and interest immediately/);
@@ -527,7 +527,7 @@ test('Part 10: grievance first, reasons for no action, 28-day notices, final dec
   assert.match(notice, /Model rule 2\.2/);
   assert.match(notice, /Stop parking on the common driveway/);
   assert.match(notice, /copy of this notice to the lot owner/);
-  assert.doesNotMatch(notice, /AiStrata/, 'approved form carries no extra information');
+  assert.doesNotMatch(notice, /StrataFlow/, 'approved form carries no extra information');
   const fn = oc.docs.disputeNotice(t.get(), id, 'final_notice');
   assert.match(fn, /have not been rectified/);
   assert.match(fn, /may apply to the Victorian Civil and Administrative Tribunal/);

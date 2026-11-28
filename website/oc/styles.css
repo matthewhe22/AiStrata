@@ -1,4 +1,4 @@
-/* AiStrata self-managed OC portal — matches the strataflow.work palette (light, Inter, blue accent). */
+/* StrataFlow Portal (self-managed OCs) — matches the strataflow.work palette (light, Inter, blue accent). */
 :root {
   --bg: #F5F6F8; --surface: #FFFFFF; --surface-2: #FAFBFC; --ink: #111418; --ink-2: #2A2E35; --muted: #565B63;
   --hair: rgba(0,0,0,.09); --hair-2: rgba(0,0,0,.055);
@@ -20,10 +20,11 @@ h1, h2, h3 { margin: 0; letter-spacing: -.01em; }
 /* ---------- shell */
 .shell { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; align-items: start; }
 .side { position: sticky; top: 0; height: 100vh; overflow-y: auto; background: var(--surface); border-right: 1px solid var(--hair); display: flex; flex-direction: column; padding: 16px 12px; gap: 12px; }
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; padding: 4px 8px; }
+.brand { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-weight: 700; font-size: 16px; padding: 4px 8px; }
 .brand.big { font-size: 20px; padding: 0; margin-bottom: 20px; }
 .brand-tag { white-space: nowrap; font-weight: 500; font-size: 11px; color: var(--muted); border: 1px solid var(--hair); border-radius: 99px; padding: 1px 8px; }
-.logo { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--primary); color: #fff; font-size: 12px; font-weight: 800; }
+.logo { display: block; width: 28px; height: 28px; border-radius: 7px; flex: none; }
+.brand-accent { color: var(--primary); }
 .oc-switch { text-align: left; border: 1px solid var(--hair); background: var(--surface-2); border-radius: 10px; padding: 10px 12px; cursor: pointer; display: flex; flex-direction: column; font: inherit; color: inherit; }
 .oc-switch span { font-size: 12px; color: var(--muted); }
 .side nav { display: flex; flex-direction: column; gap: 2px; }

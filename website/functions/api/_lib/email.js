@@ -8,7 +8,7 @@
 //
 // Environment:
 //   RESEND_API_KEY   secret — enables sending
-//   EMAIL_FROM       e.g. "AiStrata <notices@strataflow.work>" (domain verified in Resend)
+//   EMAIL_FROM       e.g. "StrataFlow Portal <notices@strataflow.work>" (domain verified in Resend)
 //   EMAIL_OUTBOX     (dev/tests only) an array: messages are pushed here instead of sent
 
 import { OcError } from '../../../../oc-core/src/index.js';
@@ -52,9 +52,9 @@ export function simpleEmail({ title, paragraphs = [], button, footer }) {
   const btn = button ? `<p style="margin:22px 0"><a href="${esc(button.href)}" style="background:#2563EB;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600;display:inline-block">${esc(button.label)}</a></p>` : '';
   const html = `<!doctype html><html><body style="margin:0;background:#F5F6F8;font:15px/1.5 -apple-system,Segoe UI,Inter,Arial,sans-serif;color:#111">
 <div style="max-width:560px;margin:0 auto;padding:28px 20px"><div style="background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:28px">
-<div style="font-weight:700;margin-bottom:16px"><span style="background:#2563EB;color:#fff;border-radius:6px;padding:2px 6px;font-size:12px">Ai</span> AiStrata</div>
+<div style="font-weight:700;margin-bottom:16px">Strata<span style="color:#2563EB">Flow</span> Portal</div>
 <h1 style="font-size:20px;margin:0 0 14px">${esc(title)}</h1>${body}${btn}
-<p style="color:#6b7280;font-size:12px;margin-top:24px">${footer || 'Sent by the AiStrata self-managed owners corporation portal.'}</p></div></div></body></html>`;
+<p style="color:#6b7280;font-size:12px;margin-top:24px">${footer || 'Sent by StrataFlow Portal, for self-managed owners corporations.'}</p></div></div></body></html>`;
   const text = [title, '', ...paragraphs.map((p) => p.replace(/<[^>]+>/g, '')), button ? `${button.label}: ${button.href}` : ''].join('\n');
   return { html, text };
 }

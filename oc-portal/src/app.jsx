@@ -1,4 +1,4 @@
-// AiStrata — one-stop portal for self-managed owners corporations (Victoria).
+// StrataFlow Portal — one-stop portal for self-managed owners corporations (Victoria).
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -30,7 +30,7 @@ const NAV = [
   ['certificates', 'Certificates', 'M6 3h9l3 3v15H6zM9 12h6M9 16h6'],
   ['disputes', 'Disputes', 'M12 3v18M5 7h14M5 7l-3 7h6zM19 7l-3 7h6z'],
   ['documents', 'Documents', 'M4 6h6l2 2h8v11H4z'],
-  ['assistant', 'Ask AiStrata', 'M12 3a9 9 0 1 0 4 17l4 1-1-4A9 9 0 0 0 12 3z'],
+  ['assistant', 'Ask StrataFlow', 'M12 3a9 9 0 1 0 4 17l4 1-1-4A9 9 0 0 0 12 3z'],
   ['settings', 'Settings', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15l1.6 1-2 3.4-1.8-.7a8 8 0 0 1-2.2 1.3L14.7 22h-4l-.3-2a8 8 0 0 1-2.2-1.3l-1.8.7-2-3.4 1.6-1a8 8 0 0 1 0-2.6L4.4 11l2-3.4 1.8.7a8 8 0 0 1 2.2-1.3L10.7 3h4l.3 2a8 8 0 0 1 2.2 1.3l1.8-.7 2 3.4-1.6 1a8 8 0 0 1 0 2.6z'],
 ];
 
@@ -70,7 +70,7 @@ function Dashboard() {
     <>
       <PageHeader title={oc.profile.name || 'Your owners corporation'}
         sub={<>{oc.profile.planNumber || 'Plan not set'} · {oc.lots.length} lots · Tier {tier} <Ref>s 7</Ref> · self-managed</>}
-        actions={role === 'admin' && <Button kind="primary" onClick={() => go('assistant')}>Ask AiStrata</Button>} />
+        actions={role === 'admin' && <Button kind="primary" onClick={() => go('assistant')}>Ask StrataFlow</Button>} />
 
       <div className="stats">
         {settingUp
@@ -302,14 +302,14 @@ function Shell({ store, session, onSwitch, onSignOut }) {
   const groups = admin ? ADMIN_GROUPS : OWNER_GROUPS;
   const label = (k) => (!admin && OWNER_LABELS[k]) || LABEL[k];
   const overdue = useMemo(() => buildObligations(state.oc, today).filter((o) => o.status === 'overdue').length, [state.oc, today]);
-  useEffect(() => { document.title = `${label(route) || 'Home'} — ${state.oc.profile.name || 'AiStrata'}`; }, [route, state.oc.profile.name]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { document.title = `${label(route) || 'Home'} — ${state.oc.profile.name || 'StrataFlow Portal'}`; }, [route, state.oc.profile.name]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <OcCtx.Provider value={ctx}>
       <a className="skip" href="#main">Skip to content</a>
       <div className={cx('shell', navOpen && 'nav-open')}>
         <aside className="side" id="sidenav" aria-label="Portal navigation">
-          <div className="brand"><span className="logo">Ai</span><span>AiStrata</span><span className="brand-tag">Self-managed</span></div>
+          <div className="brand"><img className="logo" src="/logo-180.png" alt="" width="28" height="28" /><span>Strata<span className="brand-accent">Flow</span> Portal</span></div>
           <button className="oc-switch" onClick={onSwitch} title="Switch owners corporation">
             <strong>{state.oc.profile.name || 'Untitled OC'}</strong>
             <span>{state.oc.profile.planNumber} · {admin ? 'administrator' : 'owner'}</span>
@@ -361,7 +361,7 @@ function Landing({ onDemo, error, invite }) {
   return (
     <div className="landing">
       <div className="landing-card">
-        <div className="brand big"><span className="logo">Ai</span><span>AiStrata</span></div>
+        <div className="brand big"><img className="logo" src="/logo-180.png" alt="" width="28" height="28" /><span>Strata<span className="brand-accent">Flow</span> Portal</span></div>
         {invite && <div className="callout" style={{ marginBottom: 16 }}><strong>You've been invited to your owners corporation's portal.</strong> Sign in or create a free account to accept the invitation.</div>}
         <h1>Run your owners corporation yourselves — properly.</h1>
         <p className="lead">The one-stop portal for small Victorian OCs without a manager. AGMs, fees and arrears, insurance, the register, certificates and disputes — every step checked against the Owners Corporations Act 2006.</p>
@@ -385,7 +385,7 @@ function Picker({ ocs, user, onPick, onNew, onSignOut }) {
   return (
     <div className="landing">
       <div className="landing-card">
-        <div className="brand big"><span className="logo">Ai</span><span>AiStrata</span></div>
+        <div className="brand big"><img className="logo" src="/logo-180.png" alt="" width="28" height="28" /><span>Strata<span className="brand-accent">Flow</span> Portal</span></div>
         <h1>Your owners corporations</h1>
         <p className="muted">Signed in as {user.email}</p>
         <div className="picker">

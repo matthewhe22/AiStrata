@@ -48,7 +48,7 @@ const find = (n, tag) => (n.tag === tag ? n : (n.children || []).map((c) => find
 export async function htmlToPdf(html, { title = 'Document' } = {}) {
   const pdf = await PDFDocument.create();
   pdf.setTitle(title);
-  pdf.setCreator('AiStrata');
+  pdf.setCreator('StrataFlow Portal');
   const fonts = {
     r: await pdf.embedFont(StandardFonts.Helvetica),
     b: await pdf.embedFont(StandardFonts.HelveticaBold),

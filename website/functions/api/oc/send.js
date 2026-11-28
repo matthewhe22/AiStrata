@@ -62,7 +62,7 @@ export const onRequestPost = async ({ request, env }) => {
       const mail = simpleEmail({
         title: `You're invited to ${name}'s owners corporation portal`,
         paragraphs: [
-          `Your owners corporation (${esc(next.profile.planNumber || '')}) uses AiStrata to keep its records, fees, meetings and votes in one place.`,
+          `Your owners corporation (${esc(next.profile.planNumber || '')}) uses StrataFlow Portal to keep its records, fees, meetings and votes in one place.`,
           'Use the button below to accept. It works once and expires in 14 days. You can sign in or create a free account with any email address.',
         ],
         button: { href: link, label: 'Accept the invitation' },

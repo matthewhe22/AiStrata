@@ -1,4 +1,4 @@
-// POST /api/oc/assistant { ocId, question, history? } — "Ask AiStrata".
+// POST /api/oc/assistant { ocId, question, history? } — "Ask StrataFlow".
 //
 // With ANTHROPIC_API_KEY set (Pages project secret), answers come from Claude,
 // grounded in the OC Act section summaries and a data-minimised snapshot of

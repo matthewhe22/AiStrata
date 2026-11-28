@@ -30,7 +30,7 @@ function page(title, body, oc, { form = false } = {}) {
   // Approved forms may not carry extra information, so they omit the portal footer.
   return `<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><title>${h(title)}</title><style>${CSS}</style></head>
 <body><div class="doc">${body}
-${form ? '' : `<p class="small muted" style="margin-top:32px">Prepared with the AiStrata self-managed OC portal from the records of ${h(ocName(oc))}. Generated ${fmtDate(todayIso())}.</p>`}
+${form ? '' : `<p class="small muted" style="margin-top:32px">Prepared with StrataFlow Portal from the records of ${h(ocName(oc))}. Generated ${fmtDate(todayIso())}.</p>`}
 </div></body></html>`;
 }
 

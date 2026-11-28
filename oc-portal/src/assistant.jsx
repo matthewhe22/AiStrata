@@ -1,4 +1,4 @@
-// "Ask AiStrata" — Q&A grounded in the OC Act and this OC's records.
+// "Ask StrataFlow" — Q&A grounded in the OC Act and this OC's records.
 import React, { useState, useRef, useEffect } from 'react';
 import { useOc } from './ctx.js';
 import { Button, PageHeader, Ref } from './ui.jsx';
@@ -41,7 +41,7 @@ export function AssistantPage() {
 
   return (
     <>
-      <PageHeader title="Ask AiStrata" sub={<>Answers grounded in the Owners Corporations Act 2006 (Vic) and your OC's own records. General information, not legal advice.</>} />
+      <PageHeader title="Ask StrataFlow" sub={<>Answers grounded in the Owners Corporations Act 2006 (Vic) and your OC's own records. General information, not legal advice.</>} />
       <div className="chat">
         {msgs.length === 0 && (
           <div className="chips">

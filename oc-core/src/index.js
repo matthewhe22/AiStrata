@@ -1,4 +1,4 @@
-// oc-core — domain core for the AiStrata self-managed owners corporation portal.
+// oc-core — domain core for the StrataFlow Portal self-managed owners corporation portal.
 export * from './util.js';
 export * from './law.js';
 export * from './model.js';
