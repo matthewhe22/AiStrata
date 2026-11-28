@@ -51,7 +51,6 @@
           "url": "https://strataflow.work/self-managed",
           "installUrl": "https://strataflow.work/oc/",
           "image": "https://strataflow.work/og-portal.png",
-          "screenshot": "https://strataflow.work/img/portal-dashboard.png",
           "inLanguage": "en-AU",
           "areaServed": { "@type": "State", "name": "Victoria, Australia" },
           "audience": { "@type": "Audience", "audienceType": "Lot owners of self-managed owners corporations (2 to 9 lots)" },
@@ -212,6 +211,31 @@
         summary { cursor: pointer; font-weight: 600; }
         details p { color: var(--muted); margin-top: 8px; }
 
+        /* hero illustration (HTML/CSS, decorative) */
+        .ill { position: relative; padding: 28px 18px 36px; }
+        .ill-card { background: var(--white); border-radius: 18px; box-shadow: 0 18px 48px rgba(17,20,24,0.12), 0 2px 6px rgba(17,20,24,0.05); border: 1px solid var(--hair); padding: 18px; max-width: 460px; margin: 0 auto; }
+        .ill-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 15px; }
+        .ill-logo { width: 22px; height: 22px; border-radius: 6px; background: url(/logo-180.png) center/cover; }
+        .ill-pill { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--grey); border-radius: 99px; padding: 3px 9px; white-space: nowrap; }
+        .ill-row { display: flex; align-items: center; gap: 12px; padding: 11px 4px; border-top: 1px solid var(--hair); font-size: 14px; }
+        .ill-row div { flex: 1; min-width: 0; }
+        .ill-row b { display: block; font-weight: 600; }
+        .ill-row small { color: var(--muted); font-size: 12px; }
+        .ill-row em { font-style: normal; font-size: 11px; font-weight: 700; border-radius: 99px; padding: 3px 9px; white-space: nowrap; }
+        .ill-ck { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 800; background: var(--tint); color: var(--primary); }
+        .ill-row.done .ill-ck { background: #DCFCE7; color: #047857; }
+        .ill-row.done b { color: var(--muted); text-decoration: line-through; }
+        .ill-row.soon .ill-ck, .ill-row.soon em { background: #FEF3C7; color: #92400E; }
+        .ill-row.late .ill-ck, .ill-row.late em { background: #FEE4E2; color: #B42318; }
+        .ill-chip { position: absolute; background: var(--white); border-radius: 14px; box-shadow: 0 10px 28px rgba(17,20,24,0.12); border: 1px solid var(--hair); padding: 10px 14px; font-size: 13px; }
+        .ill-chip small { display: block; color: var(--muted); font-size: 11px; }
+        .ill-chip.c1 { top: 0; right: 0; width: 160px; }
+        .ill-chip .bar { display: block; height: 6px; border-radius: 99px; background: var(--grey); margin-top: 6px; overflow: hidden; }
+        .ill-chip .bar i { display: block; width: 67%; height: 100%; background: var(--primary); border-radius: 99px; }
+        .ill-chip.c2 { bottom: 0; left: 0; display: flex; gap: 10px; align-items: center; }
+        .ill-ok { width: 26px; height: 26px; border-radius: 50%; background: #DCFCE7; color: #047857; display: grid; place-items: center; font-weight: 800; }
+        @media (max-width: 520px) { .ill { padding: 44px 0 44px; } .ill-chip.c1 { width: 148px; } }
+
         /* compact top bar on phones */
         .logo, .btn-sm { white-space: nowrap; }
         @media (max-width: 520px) {
@@ -223,11 +247,6 @@
         /* visuals */
         .hero-grid { display: grid; gap: 40px; align-items: center; }
         @media (min-width: 1000px) { .hero-grid { grid-template-columns: 1fr 1.08fr; } }
-        .shot { margin: 0; background: var(--white); border-radius: 16px; box-shadow: 0 18px 48px rgba(17,20,24,0.14), 0 2px 6px rgba(17,20,24,0.06); overflow: hidden; border: 1px solid var(--hair); }
-        .shot-bar { display: flex; gap: 6px; padding: 10px 12px; background: #F3F4F6; border-bottom: 1px solid var(--hair); }
-        .shot-bar i { width: 10px; height: 10px; border-radius: 50%; background: #D1D5DB; display: block; }
-        .shot img { display: block; width: 100%; height: auto; }
-        .shot figcaption { font-size: 12px; color: var(--faint); padding: 8px 14px; border-top: 1px solid var(--hair); }
         .ico { display: inline-grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: var(--tint); color: var(--primary); margin-bottom: 14px; }
         .tl-h { font-size: 18px; margin: 40px 0 16px; }
         .timeline { list-style: none; display: grid; grid-template-columns: 1fr; gap: 6px; max-width: 900px; }
@@ -304,14 +323,17 @@
         </div>
         <p class="fine">No account needed for the demo.</p>
         </div>
-        <figure class="shot">
-            <div class="shot-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-            <picture>
-                <source srcset="/img/portal-dashboard.webp" type="image/webp">
-                <img src="/img/portal-dashboard.png" width="1400" height="881" fetchpriority="high" alt="StrataFlow Portal dashboard for a sample 3-lot owners corporation: setup checklist, cash at bank, fees overdue and the next AGM due date">
-            </picture>
-            <figcaption>The portal with a sample 3-lot OC.</figcaption>
-        </figure>
+        <div class="ill" aria-hidden="true">
+            <div class="ill-card">
+                <div class="ill-head"><span class="ill-logo"></span><strong>What needs doing</strong></div>
+                <div class="ill-row done"><span class="ill-ck">✓</span><div><b>Insurance renewed</b><small>Building + $20m public liability</small></div></div>
+                <div class="ill-row soon"><span class="ill-ck">!</span><div><b>Send AGM notice</b><small>14 days before the meeting · s 72</small></div><em>Due in 9 days</em></div>
+                <div class="ill-row late"><span class="ill-ck">$</span><div><b>Lot 3 fees overdue</b><small>Final fee notice now available · s 32</small></div><em>Action</em></div>
+                <div class="ill-row"><span class="ill-ck"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l3 3v15H6zM9 12h6M9 16h6"/></svg></span><div><b>OC certificate request</b><small>Issue within 10 business days · s 151</small></div></div>
+            </div>
+            <div class="ill-chip c1"><small>Fees collected</small><b>2 of 3 lots</b><span class="bar"><i></i></span></div>
+            <div class="ill-chip c2"><span class="ill-ok">✓</span><div><small>Ballot closed</small><b>Passed · 3 of 3 lots</b></div></div>
+        </div>
     </div>
 </section>
 
