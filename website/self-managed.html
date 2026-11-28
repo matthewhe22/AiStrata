@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Self-Managed Owners Corporation Portal (Victoria) — AiStrata by StrataFlow</title>
+    <meta name="description" content="A free portal for small Victorian owners corporations that manage themselves. Compliance calendar, fees and arrears, AGMs and ballots, insurance, certificates and disputes — checked against the Owners Corporations Act 2006.">
+    <link rel="canonical" href="https://strataflow.work/self-managed">
+    <meta property="og:title" content="Self-managed owners corporation portal — AiStrata" />
+    <meta property="og:description" content="Run your own Victorian owners corporation without a manager: what is due, fees, meetings, votes and notices in one place." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://strataflow.work/self-managed" />
+    <meta property="og:locale" content="en_AU" />
+    <meta property="og:site_name" content="StrataFlow" />
+    <meta property="og:image" content="https://strataflow.work/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/logo-180.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "AiStrata — self-managed owners corporation portal",
+      "applicationCategory": "BusinessApplication",
+      "operatingSystem": "Web",
+      "areaServed": "Victoria, Australia",
+      "url": "https://strataflow.work/self-managed",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "AUD" }
+    }
+    </script>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        :root {
+            --primary: #2563EB; --primary-dark: #1D4ED8; --tint: rgba(37,99,235,0.07);
+            --ink: #111418; --ink-2: #2A2E35; --muted: #565B63; --faint: #8A8F96;
+            --white: #FFFFFF; --grey: #F5F5F7; --soft: #F2F5FA; --hair: rgba(0,0,0,0.09);
+            --radius: 14px; --radius-lg: 22px; --pill: 980px;
+            --band: clamp(64px, 9vw, 120px);
+        }
+        html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+        body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: var(--ink); background: var(--white); line-height: 1.6; }
+        a { color: var(--primary); }
+        .container { max-width: 1080px; margin: 0 auto; padding: 0 16px; }
+        @media (min-width: 640px) { .container { padding: 0 24px; } }
+        .skip-link { position: absolute; left: -9999px; }
+        .skip-link:focus { left: 16px; top: 12px; background: var(--white); padding: 8px 12px; border-radius: 8px; z-index: 10; }
+        :focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+
+        nav { position: sticky; top: 0; z-index: 5; background: rgba(255,255,255,0.92); backdrop-filter: saturate(180%) blur(12px); border-bottom: 1px solid var(--hair); }
+        .nav-inner { display: flex; align-items: center; justify-content: space-between; height: 56px; gap: 12px; }
+        .logo { display: flex; align-items: center; gap: 8px; text-decoration: none; color: var(--ink); font-weight: 700; }
+        .logo span span { color: var(--primary); }
+        .nav-links { display: flex; align-items: center; gap: 18px; font-size: 14px; }
+        .nav-links a { color: var(--ink-2); text-decoration: none; }
+        .nav-links a.btn-primary { color: var(--white); }
+        .nav-links .hide-sm { display: none; }
+        @media (min-width: 720px) { .nav-links .hide-sm { display: inline; } }
+
+        .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 22px; border-radius: var(--pill); font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid transparent; transition: background .15s; }
+        .btn-primary { background: var(--primary); color: var(--white); }
+        .btn-primary:hover { background: var(--primary-dark); }
+        .btn-secondary { color: var(--primary); border-color: var(--hair); background: var(--white); }
+        .btn-secondary:hover { background: var(--tint); border-color: var(--primary); }
+        .btn-sm { min-height: 36px; padding: 6px 16px; font-size: 14px; }
+        .buttons { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+
+        .hero { background: var(--soft); padding: var(--band) 0; }
+        .badge { display: inline-block; font-size: 13px; font-weight: 600; color: var(--primary); background: var(--tint); padding: 5px 12px; border-radius: var(--pill); margin-bottom: 18px; }
+        h1 { font-size: clamp(32px, 5.4vw, 56px); line-height: 1.08; letter-spacing: -0.025em; font-weight: 800; max-width: 18ch; }
+        .lede { font-size: clamp(17px, 2vw, 20px); color: var(--muted); margin-top: 18px; max-width: 60ch; }
+        .fine { font-size: 13px; color: var(--faint); margin-top: 14px; }
+
+        .band { padding: var(--band) 0; }
+        .band-grey { background: var(--grey); }
+        .eyebrow { display: block; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--primary); margin-bottom: 10px; }
+        h2 { font-size: clamp(26px, 3.6vw, 38px); line-height: 1.15; letter-spacing: -0.02em; font-weight: 750; max-width: 26ch; }
+        .sub { color: var(--muted); margin-top: 12px; max-width: 64ch; font-size: 17px; }
+
+        .grid { display: grid; gap: 16px; margin-top: 40px; grid-template-columns: 1fr; }
+        @media (min-width: 640px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+        @media (min-width: 960px) { .grid.three { grid-template-columns: repeat(3, 1fr); } }
+        .card { background: var(--white); border: 1px solid var(--hair); border-radius: var(--radius-lg); padding: 24px; }
+        .band-grey .card { border-color: transparent; box-shadow: 0 1px 3px rgba(0,0,0,0.045); }
+        .card h3 { font-size: 18px; margin-bottom: 6px; }
+        .card p { color: var(--muted); font-size: 15px; }
+        .ref { display: inline-block; font-size: 12px; font-weight: 600; color: var(--muted); background: var(--grey); border-radius: 6px; padding: 1px 7px; margin-top: 10px; }
+        .band-grey .ref { background: var(--soft); }
+
+        .steps { counter-reset: s; list-style: none; margin-top: 36px; display: grid; gap: 14px; }
+        .steps li { counter-increment: s; display: grid; grid-template-columns: 40px 1fr; gap: 14px; align-items: start; }
+        .steps li::before { content: counter(s); width: 36px; height: 36px; border-radius: 50%; background: var(--tint); color: var(--primary); font-weight: 700; display: grid; place-items: center; }
+        .steps strong { display: block; }
+        .steps span { color: var(--muted); }
+
+        .faq { margin-top: 32px; display: grid; gap: 10px; max-width: 780px; }
+        details { background: var(--white); border: 1px solid var(--hair); border-radius: var(--radius); padding: 16px 18px; }
+        summary { cursor: pointer; font-weight: 600; }
+        details p { color: var(--muted); margin-top: 8px; }
+
+        .cta { text-align: left; }
+        footer { border-top: 1px solid var(--hair); padding: 28px 0; font-size: 13px; color: var(--faint); }
+        footer .row { display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between; }
+        footer a { color: var(--muted); text-decoration: none; }
+    </style>
+</head>
+<body>
+<a href="#main" class="skip-link">Skip to main content</a>
+
+<nav aria-label="Main">
+    <div class="container nav-inner">
+        <a href="/" class="logo"><img src="/logo-180.png" alt="" width="26" height="26"><span>Strata<span>Flow</span></span></a>
+        <div class="nav-links">
+            <a href="#features" class="hide-sm">Features</a>
+            <a href="#how" class="hide-sm">How it works</a>
+            <a href="#faq" class="hide-sm">FAQ</a>
+            <a href="/oc/" class="btn btn-primary btn-sm">Open the portal</a>
+        </div>
+    </div>
+</nav>
+
+<main id="main">
+
+<section class="hero">
+    <div class="container">
+        <span class="badge">For self-managed owners corporations in Victoria</span>
+        <h1>Manage your owners corporation yourselves — without missing a step.</h1>
+        <p class="lede">AiStrata is a free portal for small owners corporations with no manager, built around the 3-lot townhouse block. It works out what the <em>Owners Corporations Act 2006</em> requires of your OC, tells you what is due, and prepares the notices, minutes and certificates for you.</p>
+        <div class="buttons">
+            <a href="/oc/?demo=1" class="btn btn-primary">Try the 3-lot demo</a>
+            <a href="/oc/" class="btn btn-secondary">Create your OC — free</a>
+        </div>
+        <p class="fine">The demo runs in your browser with sample data — no account needed.</p>
+    </div>
+</section>
+
+<section class="band" id="features">
+    <div class="container">
+        <span class="eyebrow">What it does</span>
+        <h2>Everything a small OC has to do, in one place.</h2>
+        <p class="sub">Each task shows why it matters, the section of the Act behind it, and the next step — so owners can share the job without being strata experts.</p>
+        <div class="grid three">
+            <div class="card"><h3>Compliance calendar</h3><p>AGM within 15 months, 14-day notices, budgets, financial statements, insurance renewals, 5-yearly valuations and certificate deadlines — worked out from your own records.</p><span class="ref">s 69, s 72</span></div>
+            <div class="card"><h3>Fees and arrears</h3><p>Fees split by lot liability, fee notices and final notices in the approved forms, bank-statement import, credits, and interest only when the OC has resolved to charge it.</p><span class="ref">s 28–32</span></div>
+            <div class="card"><h3>Meetings and ballots</h3><p>AGM notice packs, ballots and automatic tallies for ordinary, special, unanimous and interim resolutions, proxies, and minutes. Owners vote for their own lot.</p><span class="ref">s 70–99</span></div>
+            <div class="card"><h3>Insurance and safety</h3><p>Building and $20m public liability cover, renewal reminders, valuations, and an essential safety measures register for apartment-style buildings.</p><span class="ref">s 59–65</span></div>
+            <div class="card"><h3>Records and certificates</h3><p>The owners corporation register, rules changes, a document vault, and OC certificates for sales with the fee capped and the 10-business-day deadline tracked.</p><span class="ref">s 147–151</span></div>
+            <div class="card"><h3>Disputes and repairs</h3><p>Repairs any owner can report, with photos; and complaints that follow Part 10 step by step, with the notices the Act requires.</p><span class="ref">s 152–159</span></div>
+        </div>
+    </div>
+</section>
+
+<section class="band band-grey" id="how">
+    <div class="container">
+        <span class="eyebrow">How it works</span>
+        <h2>Set up in an afternoon.</h2>
+        <ol class="steps">
+            <li><div><strong>Create the OC</strong><span>Plan number, the lots, entitlements and liabilities from your plan of subdivision.</span></div></li>
+            <li><div><strong>Invite the other owners</strong><span>Each owner joins with a single-use invitation link and sees their own lot, fees and votes.</span></div></li>
+            <li><div><strong>Follow the checklist</strong><span>Office holders, bank account, insurance, budget and fees — the portal walks you through them in order.</span></div></li>
+            <li><div><strong>Stay on track</strong><span>Reminder emails tell the office holders what is due; notices go to owners by email (with consent) or print for posting.</span></div></li>
+        </ol>
+    </div>
+</section>
+
+<section class="band" id="faq">
+    <div class="container">
+        <span class="eyebrow">Questions</span>
+        <h2>Good to know.</h2>
+        <div class="faq">
+            <details><summary>Who is it for?</summary><p>Victorian owners corporations without a professional manager — mainly 3-lot developments, but it works for OCs of 2 to 9 lots. Two-lot OCs get the exemptions that apply to them.</p></details>
+            <details><summary>Does it cost anything?</summary><p>No. Creating an OC and inviting owners is free.</p></details>
+            <details><summary>Is it legal advice?</summary><p>No. It is general information based on the Owners Corporations Act 2006 and Regulations 2018, applied to your OC's records. For a dispute or anything unusual, get professional advice.</p></details>
+            <details><summary>Who can see what?</summary><p>Office holders manage the records. Owners see the OC's records and their own lot's details; other owners' contact details and other people's complaints stay private.</p></details>
+            <details><summary>What if we later appoint a manager?</summary><p>Download the register and cash book as spreadsheets, print the statements and minutes, and download your stored documents to hand over.</p></details>
+        </div>
+    </div>
+</section>
+
+<section class="band band-grey cta">
+    <div class="container">
+        <h2>See it with a real-looking OC first.</h2>
+        <p class="sub">The demo is a 3-lot townhouse OC with a year of fees, an AGM, a ballot and an owner in arrears.</p>
+        <div class="buttons">
+            <a href="/oc/?demo=1" class="btn btn-primary">Try the demo</a>
+            <a href="/oc/" class="btn btn-secondary">Create your OC</a>
+        </div>
+    </div>
+</section>
+
+</main>
+
+<footer>
+    <div class="container row">
+        <span>© StrataFlow · General information, not legal advice.</span>
+        <span><a href="/">Home</a> · <a href="/login.html">Member login</a> · <a href="https://www.consumer.vic.gov.au/housing/owners-corporations" rel="noopener">Consumer Affairs Victoria — owners corporations</a></span>
+    </div>
+</footer>
+</body>
+</html>
