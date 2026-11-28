@@ -1,0 +1,22 @@
+# Optional: strongly consistent storage for the self-managed OC portal.
+#
+# Without this Worker the portal keeps each OC in KV with a best-effort version
+# check. With it, every save is an atomic compare-and-set, so two people editing
+# at once can never overwrite each other.
+#
+# 1. Deploy:   cd worker-oc-store && npx wrangler deploy
+# 2. In the Pages project → Settings → Bindings → add a Durable Object binding:
+#      Variable name: OC_DO   Durable Object: OcDocument (script aistrata-oc-store)
+# 3. Redeploy the Pages project. Existing OCs move over on their next save; KV
+#    keeps a mirror copy that reminder e-mails and the OC list read from.
+name = "aistrata-oc-store"
+main = "src/index.js"
+compatibility_date = "2026-10-10"
+
+[[durable_objects.bindings]]
+name = "OC_DO"
+class_name = "OcDocument"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["OcDocument"]

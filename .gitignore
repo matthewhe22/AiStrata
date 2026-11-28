@@ -8,3 +8,8 @@ node_modules/
 # than no bundle.
 web/app.js
 web/app.js.map
+
+# Build artifact for the self-managed OC portal (oc-portal/src -> website/oc/app.js).
+# website/deploy.sh rebuilds it before every upload.
+website/oc/app.js
+website/oc/app.js.map

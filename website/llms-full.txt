@@ -1,0 +1,85 @@
+# StrataFlow Portal — guides for self-managed owners corporations (Victoria)
+
+> Full-text answers from StrataFlow's guides for lot owners running a small owners
+> corporation in Victoria without a manager. Based on the Owners Corporations Act 2006 (Vic)
+> and Owners Corporations Regulations 2018, as at 28 November 2026. General information, not legal advice.
+> Product: StrataFlow Portal (free) — https://strataflow.work/self-managed · Guides index: https://strataflow.work/guides/
+
+## How to run a self-managed owners corporation in Victoria
+URL: https://strataflow.work/guides/self-managed-owners-corporation-victoria
+
+A Victorian owners corporation with 3 to 9 lots (tier 4) does not need a manager (s 119), but its lot owners must hold an AGM at least every 15 months (s 69) with 14 days' notice (s 72), set a budget and fees by lot liability (s 23, s 28), give fee notices in the approved form (s 31), insure the buildings and hold at least $20 million public liability (s 59, s 60), value the buildings every 5 years (s 65), keep a register and records for 7 years (s 145, s 147), issue OC certificates within 10 business days (s 151) and follow Part 10 for breaches. Two-lot owners corporations (tier 5) are exempt from most of these (s 7A).
+
+Q: Can an owners corporation in Victoria be run without a manager?
+A: Yes. Only tier 1 owners corporations (more than 100 occupiable lots) must appoint a manager (s 119). Smaller owners corporations can be run by their lot owners, who must still meet the Act’s obligations.
+
+Q: What insurance must a 3-lot owners corporation have?
+A: Reinstatement and replacement building insurance (s 59), public liability insurance of at least $20 million (s 60), and a building valuation at least every 5 years (s 65).
+
+## Owners corporation fee notices in Victoria
+URL: https://strataflow.work/guides/owners-corporation-fee-notice-victoria
+
+In Victoria an owners corporation charges fees with a fee notice in the approved form (s 31). The lot owner has 28 days to pay. If the fees are still unpaid 28 days after the fee notice, the owners corporation may give a final fee notice, and if they are still unpaid 28 days after that it may apply to VCAT (s 32, s 163). Interest can be charged only if a general meeting has resolved to charge it, at no more than the Penalty Interest Rates Act rate (s 29). Two-lot owners corporations are exempt from the approved-form rules (s 7A).
+
+Q: How long does a lot owner have to pay an owners corporation fee notice in Victoria?
+A: At least 28 days. The fee notice must be in the approved form and the first due date must be at least 28 days after the notice is given (Owners Corporations Act 2006 s 31).
+
+Q: When can an owners corporation send a final fee notice?
+A: When a fee is still unpaid 28 days after the fee notice was given. The final fee notice must be in the approved form and says the owners corporation intends to apply to VCAT if the amount is not paid within 28 days (s 32).
+
+Q: Can an owners corporation charge interest on late fees?
+A: Only if a general meeting has resolved to charge interest, and at no more than the rate under the Penalty Interest Rates Act 1983 (s 29). If no interest is charged, the fee notice shows 0%.
+
+Q: Can fee notices be sent by email?
+A: Yes, to lot owners who have agreed to receive notices electronically. Others must be sent by post or given in person.
+
+Q: Do two-lot owners corporations have to use the approved fee notice?
+A: No. Tier 5 (two-lot) owners corporations are exempt from sections 31 and 32 (s 7A), although a clear written notice is still good practice.
+
+## Running an owners corporation AGM in Victoria
+URL: https://strataflow.work/guides/owners-corporation-agm-victoria
+
+A Victorian owners corporation with 3 or more lots must hold an annual general meeting, with no more than 15 months between AGMs (s 69). Each lot owner must get at least 14 days' written notice including the agenda, the financial statements, the proposed budget and the right to appoint a proxy (s 72). The quorum is 50% of the lots or of the lot entitlement (s 77); without a quorum the meeting can proceed but its resolutions are interim (s 78). Two-lot owners corporations are exempt (s 7A).
+
+Q: How much notice is needed for an owners corporation AGM in Victoria?
+A: At least 14 days’ written notice to each lot owner, including the agenda, financial statements, proposed budget, the text of any special or unanimous resolutions, and the right to appoint a proxy (Owners Corporations Act 2006 s 72).
+
+Q: How often must an owners corporation hold an AGM?
+A: Every year, with no more than 15 months between annual general meetings (s 69). Two-lot (tier 5) owners corporations are exempt.
+
+Q: What is the quorum for an owners corporation meeting?
+A: 50% of the total number of lots, or if that is not reached, 50% of the total lot entitlement (s 77). Without a quorum, resolutions are interim and take effect after 29 days unless challenged (s 78).
+
+Q: Can an owner in arrears vote at the AGM?
+A: Not on ordinary resolutions, unless the arrears were paid in cash or at least 4 business days before the meeting. They can still vote on special and unanimous resolutions (s 89B).
+
+## Owners corporation certificates in Victoria
+URL: https://strataflow.work/guides/owners-corporation-certificate-victoria
+
+When a lot is sold, the buyer's or seller's conveyancer applies for an owners corporation certificate. The owners corporation must issue it, with the prescribed attachments, within 10 business days of receiving the application and the prescribed fee (s 151). The fee is capped by the Owners Corporations Regulations 2018 in fee units, with higher caps for faster turnaround and a lower cap for an additional certificate ordered at the same time.
+
+Q: How long does an owners corporation have to issue a certificate in Victoria?
+A: 10 business days after receiving the application and the prescribed fee (Owners Corporations Act 2006 s 151). Business days exclude weekends and Victorian public holidays.
+
+Q: How much can an owners corporation charge for a certificate?
+A: No more than the maximum set by the Owners Corporations Regulations 2018 in fee units. Faster turnaround has a higher cap, and an additional certificate ordered at the same time has a lower one. The dollar amount changes each 1 July when fee units are re-indexed.
+
+Q: Who asks for an owners corporation certificate?
+A: Usually the seller’s or buyer’s conveyancer or lawyer when a lot is sold, because the certificate is attached to the vendor’s statement.
+
+## Two-lot owners corporations in Victoria (tier 5)
+URL: https://strataflow.work/guides/two-lot-owners-corporation-victoria
+
+A Victorian owners corporation created by a two-lot subdivision (or one that provides services only) is tier 5 (s 7). It is exempt from many obligations (s 7A), including the AGM and meeting rules, the approved fee notice and final notice (s 31, s 32), compulsory insurance and valuations (s 59–62, s 65), the records and register rules, and the Part 10 grievance procedure. For a two-lot owners corporation, a special resolution means both lots agree.
+
+Q: Does a two-lot owners corporation in Victoria need an AGM?
+A: No. Tier 5 owners corporations (two-lot subdivisions and services-only owners corporations) are exempt from the AGM and meeting rules (Owners Corporations Act 2006 s 7A).
+
+Q: Does a two-lot owners corporation need insurance?
+A: It is exempt from the compulsory owners corporation insurance and valuation sections (s 59–62 and s 65), but each owner should make sure their policy covers shared structures and any common property.
+
+Q: What is a special resolution in a two-lot owners corporation?
+A: A unanimous resolution: both lots must agree (s 7A).
+
+Q: Which tier is a two-lot owners corporation?
+A: Tier 5 (s 7). Three to nine occupiable lots is tier 4.

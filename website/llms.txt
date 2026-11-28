@@ -27,11 +27,36 @@ Terminology
 - Queensland calls the legal entity a body corporate, regulated under the Body Corporate and Community Management Act 1997 (BCCM Act), and the manager a body corporate manager.
 - StrataFlow adapts its compliance rules and terminology to each state.
 
+StrataFlow Portal — for self-managed owners corporations (Victoria)
+
+- What: free web software for small Victorian owners corporations with no manager, built around 3-lot (tier 4) developments; works for 2 to 9 lots.
+- Price: free for self-managed owners corporations.
+- Does: compliance calendar for the Owners Corporations Act 2006 (Vic); budgets and fees by lot liability; fee notices and final fee notices in the Consumer Affairs Victoria approved forms; bank-statement import and arrears; AGM notice packs, ballots, proxies, quorum and resolution tallies, minutes; insurance, 5-yearly valuations and essential safety measures; owners corporation register; OC certificates (s 151); rules changes (s 138, s 142); Part 10 dispute process with notices to rectify breach.
+- Access: office holders manage records; each lot owner joins with a single-use invitation link and sees the OC's records and their own lot.
+- Not legal advice: it applies the Act and Regulations to the OC's records and cites sections.
+- Pages: https://strataflow.work/self-managed (overview, key rules, FAQ) · https://strataflow.work/oc/?demo=1 (demo)
+- Guides: https://strataflow.work/guides/ — running a self-managed OC (/guides/self-managed-owners-corporation-victoria), fee notices (/guides/owners-corporation-fee-notice-victoria), AGMs (/guides/owners-corporation-agm-victoria), OC certificates (/guides/owners-corporation-certificate-victoria), two-lot OCs (/guides/two-lot-owners-corporation-victoria)
+- Full-text Q&A for assistants: https://strataflow.work/llms-full.txt
+
+Key rules for a 3-lot owners corporation in Victoria (Owners Corporations Act 2006)
+
+- Tier: 3 to 9 occupiable lots is tier 4; two-lot subdivisions are tier 5 and exempt from many obligations (s 7, s 7A).
+- Manager: not required below tier 1 (more than 100 lots) (s 119).
+- AGM: no more than 15 months apart (s 69), at least 14 days' written notice with agenda, financial statements, proposed budget and proxy statement (s 72).
+- Quorum: 50% of lots or lot entitlement; otherwise resolutions are interim and take effect after 29 days unless challenged (s 77, s 78).
+- Special resolution: at least 75% of votes; unanimous in a two-lot OC (s 96, s 7A).
+- Fees: by lot liability (s 28); fee notice in approved form, 28 days to pay (s 31); final fee notice, then VCAT 28 days later (s 32); interest only if resolved at a general meeting and capped at the Penalty Interest Rates Act rate (s 29).
+- Insurance: building reinstatement and replacement (s 59), public liability at least $20 million (s 60), valuation every 5 years (s 65).
+- Records: register (s 147), keep records 7 years (s 145); OC certificate within 10 business days (s 151).
+- Breaches: internal dispute process, then notice to rectify (28 days, s 155), final notice and VCAT (s 157); breach notices by post or in person only (s 158).
+
 Key pages
 
 - [Home](https://strataflow.work/): product overview, features, comparison, pricing and FAQ.
 - [Live demo](https://strataflow.work/demo): an interactive look at the automation.
 - [Compliance checklist](https://strataflow.work/checklist): free state-by-state strata compliance checklist.
+- [StrataFlow Portal](https://strataflow.work/self-managed): free software for self-managed owners corporations in Victoria.
+- [Self-managed OC guide](https://strataflow.work/guides/self-managed-owners-corporation-victoria): how to run a small owners corporation in Victoria without a manager.
 
 Common questions, answered
 

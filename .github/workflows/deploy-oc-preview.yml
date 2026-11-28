@@ -1,0 +1,73 @@
+# Deploy the site (including the self-managed OC portal at /oc/) to a Cloudflare
+# Pages *preview* — https://oc-preview.strataflow.pages.dev — on every push to the
+# portal branch. The live site (branch "main" of the Pages project) is not touched;
+# website/deploy.sh remains the way to publish to production.
+#
+# Needs one repository secret: CLOUDFLARE_API_TOKEN (Cloudflare Pages: Edit).
+name: Deploy OC portal preview
+
+on:
+  push:
+    branches: [claude/funny-bell-upmcqf]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oc-preview
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 2cbce9c1dba758a4a824d9a777ddc8b2
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            website/package-lock.json
+
+      - name: Install and build the portal
+        run: |
+          npm ci --no-audit --no-fund
+          node esbuild.config.mjs
+          (cd website && npm ci --no-audit --no-fund)
+          test -s website/oc/app.js
+
+      - name: Test
+        run: npm test
+
+      - name: Check the Cloudflare token is set
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Add the repository secret CLOUDFLARE_API_TOKEN (Settings → Secrets and variables → Actions), then re-run this workflow."
+            exit 1
+          fi
+
+      - name: Deploy to the oc-preview branch
+        working-directory: website # Pages Functions are resolved from the working directory
+        run: |
+          npx -y wrangler@4.40.0 pages deploy . \
+            --project-name=strataflow \
+            --branch=oc-preview \
+            --commit-hash="$GITHUB_SHA" \
+            --commit-message="OC portal preview ${GITHUB_SHA::7}" \
+            --commit-dirty=true
+
+      - name: Check the deployed preview
+        run: |
+          sleep 10
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://oc-preview.strataflow.pages.dev/oc/)
+          api=$(curl -s -o /dev/null -w '%{http_code}' https://oc-preview.strataflow.pages.dev/api/oc/list)
+          echo "/oc/ -> $code   /api/oc/list -> $api (401 expected when signed out)"
+          [ "$code" = "200" ] && [ "$api" = "401" ]

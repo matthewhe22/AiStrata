@@ -1,0 +1,189 @@
+# StrataFlow Portal — Self-Managed OC Portal
+
+_Product name shown to users: **StrataFlow Portal**. The repository and code keep the `aistrata`/`oc-` names internally._
+
+A one-stop portal for **owners corporations in Victoria that are run by the lot owners themselves**,
+with no professional OC manager. It is designed first for **3-lot OCs (tier 4)** and also handles
+2-lot (tier 5) and other small tier 4 OCs (up to 9 lots).
+
+Live path: `https://strataflow.work/oc/` · demo with no sign-in: `/oc/?demo=1`.
+
+> General information based on the *Owners Corporations Act 2006* (Vic) and the
+> *Owners Corporations Regulations 2018*. It is not legal advice. Section numbers were checked
+> against the AustLII consolidation in November 2026; approved forms and fee units must be
+> confirmed with Consumer Affairs Victoria each financial year.
+
+---
+
+## What owners can do
+
+| Area | What the portal does | Law |
+|---|---|---|
+| **Compliance calendar** | Works out every obligation for the OC's tier from its own records: AGM due date, notice deadlines, budget, fee run, financial statements, insurance renewals, 5-year valuation, certificate deadlines, arrears steps, open repairs, disputes. Overdue / due-soon / upcoming, each with the section, why it matters and the next step. | s 7, 7A |
+| **Lots & register** | Lots, owners, joint owners, agents, addresses for service, entitlement and liability, ownership history on sale, contracts, notices/orders served on the OC. Prints the statutory register; CSV export. | s 147–148 |
+| **Budget & fees** | Draft budget (admin + maintenance funds, ex GST) → approval **only with a passed resolution** → fee run split by lot liability, GST grossed up when registered, reconciled to the budget to the cent. Special levies. | s 23, 24, 28 |
+| **Levies & arrears** | Per-lot balances; the statutory ladder *fee notice (28 days) → final notice → VCAT*. Final notices are blocked until legally available. Penalty interest only if adopted by resolution and capped at the Penalty Interest Rates Act rate. Printable fee notice and final notice with every element the sections require. | s 29, 31, 32, 163 |
+| **Bank import** | Upload the OC account's CSV export (CBA, NAB, ANZ, Westpac and other Australian formats). Deposits are matched to fees by the lot reference on fee notices or by amount, already-recorded payments are flagged, and the administrator confirms before anything is saved (all or nothing). | s 28 |
+| **Money** | Cash book (levy receipts post automatically), opening balances, **every expense needs an approval record** (the chairperson alone has no spending authority), duplicate-invoice guard, CSV export, financial statements (income & expenditure per fund, statement of position, budget vs actual), GST summary when registered. | s 27, 33, 34 |
+| **Meetings & votes** | AGM scheduling with the s 71 agenda pre-built; 14-day notice enforced; notice pack (agenda, special-resolution text, proxy form, quorum maths, documents list); attendance and quorum; automatic tallies (ordinary, special, unanimous, interim, interim special); minutes with the s 78(4) notice when there was no quorum. **Ballots** with 14-day notice and quorum-of-returns rule — ideal for 3 lots. Owners vote for their own lot. | s 69–99 |
+| **Insurance** | Building and public liability policies, $20m PL minimum check, renewal reminders, 5-yearly valuations (added to the AGM agenda). Tier 5 exemption explained. | s 59, 60, 65 |
+| **Repairs** | Any owner can report, with up to 8 photos (owners: PNG/JPEG/WebP ≤ 3 MB, on repairs they reported); quotes; approval needs a resolution or recorded authority; history log. | s 46, 52 |
+| **Fire safety** | Essential safety measures register for buildings other than houses/outbuildings (e.g. class 2 apartments): measures with service intervals, service log with defects, annual essential safety measures report due before the anniversary (13 June for pre-1994 buildings), reminders. | Building Regulations 2018 Pt 15 |
+| **Rules** | Propose a change with the full consolidated rules → link the special resolution → secretary-certified copy (s 142) → record lodgement with Land Use Victoria → record when registered (rules take effect from then). Reminders to lodge. | s 138–142 |
+| **OC certificates** | Request register, fee capped at the statutory maximum for the turnaround, 10-business-day deadline from payment, certificate generated from records with the required attachments list; fee posts to the cash book. | s 151 |
+| **Disputes** | Part 10 as a checked sequence: complaint → grievance meeting → OC decision (act / VCAT / no action — enforcement only after the grievance process failed and on recorded reasonable grounds) → s 154 notice with reasons, or s 155 notice to rectify (28 days, copy to the owner when the respondent is a tenant) → s 157 final notice after the 28 days → decision notified to both parties → VCAT. Each notice prints with the required content; deadlines appear in the compliance calendar; reported to the AGM. | s 152–159 |
+| **Documents** | Records vault (PDF/images/Office up to 5 MB, or links), 7-year retention warning on delete. | s 144–146 |
+| **Email** | Invitations, fee and final notices, AGM/SGM notice packs, ballots, minutes and s 97 notices can be emailed from the portal. The underlying step is validated first (e.g. no final notice before s 32 allows it), and notices go only to owners who agreed to receive them by email — the portal lists who needs a printed copy. Every email is logged (administrators only). | s 31, 32, 72, 85, 97; Electronic Transactions (Victoria) Act 2000 |
+| **Reminders** | A daily cron Worker asks the portal to email administrators what is overdue or due within 7 days — weekly, or immediately when something new becomes overdue; silent when nothing is due. Can be turned off per OC. | — |
+| **Getting started** | New OCs see an ordered set-up checklist (register, office holders, bank, invites, email consent, insurance, opening balance, budget, approval, fees, AGM) instead of a compliance score; anything already due on the day the OC joined gets 30 days before it shows as overdue. | — |
+| **Ask StrataFlow** | Q&A grounded in the Act and the OC's own data. Uses Claude when `ANTHROPIC_API_KEY` is configured; otherwise a deterministic rules engine with section citations that declines to guess. | — |
+| **Access** | Administrators (office holders) change records; owners view records, vote in ballots for their own lot, report repairs and raise complaints. People join only through a **single-use invite link** (expires after 14 days) — an email address never grants access. Owners get an allowlisted view: other owners' contact details, previous owners, other people's complaints and who-did-what are hidden. Full audit trail with no personal details in summaries. | s 146 |
+| **Proxies** | Proxy register: individual only, prescribed form confirmed, effective from the first meeting after delivery, lapses after 12 months, one other owner per proxy holder in OCs of ≤ 20 lots, no proxies held by owners in arrears. | s 89C, 89D |
+
+### Why 3 lots is special
+
+The portal shows the thresholds for the actual OC. For 3 lots with one vote each:
+quorum = **2 lots** (s 77); a special resolution at a meeting needs **all 3** (75% of 3, s 96),
+or an interim special resolution with 2 for and 0 against (s 97); by ballot a special resolution
+is 75% of **lot entitlement**, so the answer depends on the plan's entitlements.
+
+---
+
+## Architecture
+
+```
+oc-core/            Pure domain engine (no dependencies, runs in browser + Workers)
+  src/law.js          Tiers, statutory constants, fee-unit caps, section summaries
+  src/model.js        OC document shape + selectors
+  src/levies.js       Fee run (largest-remainder allocation), balances, arrears ladder, interest
+  src/voting.js       Quorum, thresholds, tallies (s 77, 78, 86, 89, 95–97)
+  src/compliance.js   Obligation calendar derived from data
+  src/finance.js      Fund balances, financial statements, GST summary
+  src/commands.js     applyCommand(): every write, validated, permission-checked, audited
+  src/invariants.js   Health checks adapted from the OC System Foundation invariants
+  src/documents.js    Printable fee/final notices, AGM notice pack, minutes, ballot, register,
+                      s 151 certificate, financial statements
+  src/assistant.js    Grounding for Claude + offline rules answers
+  src/seed.js         3-lot demo OC (built through applyCommand)
+  test/core.test.js   24 unit tests
+oc-portal/src/      React UI (bundled by esbuild into website/oc/app.js)
+website/oc/         Portal shell + CSS (served by Cloudflare Pages)
+website/functions/api/oc/   Pages Functions: list, create, get, action, file, assistant
+website/functions/api/_lib/oc-store.js   KV storage, membership, invites, optimistic concurrency
+tests/oc-api.test.mjs        API integration test (auth, invites, permissions, 409s, files)
+scripts/oc-dev-server.mjs    Local server: static site + real Functions on an in-memory KV
+```
+
+Design rules taken from the OC System Foundation pack:
+
+- **Every write goes through one command engine** (`applyCommand`) — same code in the browser
+  demo and in production; every write is versioned, re-read after saving and audited.
+- **Statutory outputs are reproducible** — notices, statements, register and certificates are
+  generated from stored data only, never hand-edited.
+- **Money is integer cents** and fee runs reconcile to the budget to the cent (invariant tested).
+- **Human gates are explicit** — budget approval, special levies, penalty interest and work
+  approval need a passed resolution; expenses need an approval record; deleting records needs
+  confirmation.
+- **The law outranks configuration** — interest rate cap, certificate fee cap, 14-day notice,
+  28-day final-notice gate and PL minimum are enforced in the engine, not in the UI.
+- **Silence is a state** — the calendar says "all caught up" rather than inventing work.
+
+### Storage (Cloudflare KV, binding `SF_KV` — the same namespace used for accounts)
+
+| Key | Value |
+|---|---|
+| `oc:<ocId>` | The OC document (JSON, `version` for optimistic concurrency) |
+| `userocs:<userId>` | OC ids a user belongs to |
+| `ocfile:<ocId>:<fileId>` | Uploaded file (base64, ≤ 5 MB) |
+
+A 3-lot OC's document is a few hundred KB at most after years of use, well within KV limits.
+
+### Optional: Durable Object storage (atomic saves)
+
+`worker-oc-store/` hosts a Durable Object class `OcDocument` — one object per OC. When the
+Pages project has a Durable Object binding named **`OC_DO`**, every save is an atomic
+compare-and-set on the document version, so two people saving at the same moment can never
+overwrite each other (one gets "someone else changed this — refresh"). Without the binding
+the portal keeps working on KV exactly as before.
+
+1. `cd worker-oc-store && npx wrangler deploy`
+2. Pages → Settings → Bindings → Durable Object: variable `OC_DO`, class `OcDocument`, script `aistrata-oc-store`.
+3. Redeploy Pages. Existing OCs are read from KV until their next save, which moves them into
+   the Durable Object; KV keeps a mirror copy (used by reminders and as a backup).
+
+### What was carried over from EasiStrata (reference repo)
+
+| EasiStrata | AiStrata equivalent |
+|---|---|
+| `scripts/billing/billing_cal.py` (`BillingCal`, `allocate_levy`, 28-day billing lead, GST ×1.1, admin/maintenance accounts) | `oc-core/src/levies.js` — same model, but exact to the cent and no MySQL |
+| `property.models` (`Property`, `Lot`, `OCMaster`, `LotOCMap` entitlement/liability) | `oc-core/src/model.js` lots/profile |
+| `strata.models.AGM` + `scripts/agm/agm_notice.py` validation (budget, insurance, last minutes) | `commands.createMeeting` + `documents.meetingNotice` + compliance checks |
+| `scripts/oc_cert/oc_cert.py` (rules, last AGM minutes, statement of advice, FS, certificate of currency) | `documents.certificateDoc` attachments list |
+| `strata.models.Insurance` | `insurance` records with s 148(j) fields |
+| `finance` invoices/billing/GL | simplified cash book + statements suited to a 3-lot OC |
+
+---
+
+## Running locally
+
+```bash
+npm install                  # root: React, esbuild
+(cd website && npm install)  # Functions: @anthropic-ai/sdk
+npm test                     # 24 domain tests + API integration test
+npm run oc:dev               # builds and serves http://localhost:8788/oc/
+```
+
+Optional: `ANTHROPIC_API_KEY=... npm run oc:dev` to use Claude for "Ask AiStrata".
+
+## Deploying (Cloudflare Pages project `strataflow`)
+
+`bash website/deploy.sh` now builds `website/oc/app.js` and installs the Functions' dependencies
+before uploading. Project settings needed (Pages → Settings):
+
+1. **KV binding** `SF_KV` (already used by accounts).
+2. **Compatibility flag** `nodejs_compat` (already required by the auth Functions).
+3. **Secret** `SESSION_SECRET` (already set).
+4. **Email** (optional — without it the portal shows print + "record as given" only):
+   - Secret `RESEND_API_KEY` (resend.com) and variable `EMAIL_FROM`, e.g. `AiStrata <notices@strataflow.work>` — verify the sending domain in Resend (SPF/DKIM DNS records on the Cloudflare zone).
+   - Variable `SITE_URL` = `https://strataflow.work` (used in invitation links).
+   - Cloudflare Email Routing's `send_email` binding is not used: it can only deliver to addresses verified in the account.
+5. **Reminders** (optional): secret `CRON_SECRET` on the Pages project, then deploy `worker-reminders/` (`npx wrangler deploy`, `npx wrangler secret put CRON_SECRET` with the same value). It calls `POST /api/oc/digest` daily at 21:30 UTC.
+6. *(Optional)* **Secret** `ANTHROPIC_API_KEY` — enables Claude answers (model `claude-opus-5-5`,
+   server-side refusal fallback on). Only a data-minimised snapshot is sent: no owner emails,
+   phone numbers or bank details. Without the key the rules engine answers.
+
+After deploy, `GET /api/oc/list` should return `401` JSON when signed out.
+
+## Review round 1 (Nov 2026) — what changed
+
+Four reviews (lot owner, engineer, UX designer, Victorian OC manager) found gaps; the P0 and P1 items are fixed:
+
+- **Security:** invite links replace email matching (account-takeover fix); membership bound to user id; owner view built from an allowlist; owners always act as their own lot; versions mandatory on writes; per-collection and document size caps; soft rate limits on actions, uploads, joins and the assistant; `javascript:` links rejected; base64 uploads validated; unknown command names (`constructor`, `__proto__`) rejected.
+- **Integrity:** a meeting can only be recorded as held after a recorded notice and the 14-day period, and its date becomes the date it was held; meeting votes are recorded at/after the meeting; admins entering another lot's ballot vote must record evidence or a ballot proxy; ballots cannot be force-closed early; motion templates with blanks are rejected; the arrears ladder and interest start only from a *recorded* fee notice; statements start at a mid-year opening balance and reconcile against the cash book independently; certificate fees post once; no payments on voided fees; exact decimal money parsing.
+- **Law (checked against AustLII):** s 7A(2) special = unanimous for two lots; s 97(1)/(1A) interim special resolutions (meeting and ballot), s 97(4) notice and s 97(5) petitions; s 78(4) challenge by SGM; s 89B(3) four-business-day rule; s 89C/89D proxy rules; s 24(4) special resolution above twice annual fees, s 24(2A) benefit and s 24(2B) particular-use allocation, s 24(5) urgent works; s 29 interest only by general-meeting resolution about interest, waiver decisions reported to the AGM; s 18 (as amended 2026) resolution type for VCAT proceedings; s 59–63 insurance logic incl. multi-level (s 61) and the s 61A/s 63 unanimous-resolution exceptions; s 66 first meeting within 6 months; tier counted on occupiable lots; AGM notice pack attaches statements, proposed budget, previous minutes and reports (s 72(2)); s 151 certificate adds funds, liabilities, contracts/services, register-inspection statement and last-AGM resolutions; additional-certificate fee caps; each resolution authorises one purpose (and one use for budgets/levies) and must be in force.
+
+Round 2 added email delivery (invites, notices with consent, reminders), the getting-started checklist, grouped and role-specific navigation, and accessibility fixes (dialog focus/trap and focus return, a bug where dialogs re-focused the first field on every keystroke, WCAG AA colour contrast, visible focus rings, skip link, `aria-current`/`aria-expanded`/`aria-pressed`, keyboard tabs, dismissible toasts, mobile drawer with scrim and Escape, documents open with a Print button instead of auto-printing, "Option available" instead of "Overdue" for optional arrears steps, health score never green while something is overdue).
+
+Round 8 checked the OC certificate and fee notice against the primary sources (Act s 151 and s 21(2A); Regulations 2018 reg 14, 16, 17, Schedules 2 and 3; CAV fee notice form). The certificate now states every reg 16 item (a)–(p) — including the date fees are paid up to, special levies with the date struck, insurance with buildings covered / building amount / public liability / renewal date, the s 63 resolution date, total funds, liabilities, contracts and service agreements separately, unsatisfied notices from the last 12 months, proceedings and likely proceedings, manager and administrator — and attaches the rules in full (recorded consolidated rules, or the model rules verbatim from `oc-core/src/forms.js`), the Schedule 3 statement verbatim, and the last AGM resolutions and minutes, with the s 151(4)(b)(v) register statement and a common-seal execution block witnessed by the chairperson. The fee notice now lists arrears and accrued interest in its fee/charge/interest/arrears table, keeps the first due date at least 28 days after the notice, and shows the GST amount when registered. Dispute text updated to model rule 7 (meeting within 28 days, 2021 amendments).
+
+Round 7 (SEO/GEO 2) added a guides hub `/guides/` and four topic guides (fee notices, AGMs, OC certificates, two-lot OCs) generated by `scripts/build-guides.mjs` (edit the content there and re-run; facts must match `oc-core/src/law.js`), shared `guides/guide.css`, related-guide links, a guides section on `/self-managed`, `llms-full.txt` with every guide's summary and Q&A, more AI crawlers allowed in `robots.txt`, and sitemap entries.
+
+Round 6 renamed the portal to **StrataFlow Portal** (StrataFlow logo in the app, emails and PDFs) and added SEO/GEO: the `/self-managed` landing page (key rules with section references, FAQ, SoftwareApplication/FAQPage/BreadcrumbList structured data, share image `og-portal.png`), the guide `/guides/self-managed-owners-corporation-victoria` (Article + FAQ structured data), home-page and footer links, sitemap entries with `lastmod`, and a StrataFlow Portal section in `llms.txt` for AI assistants. `/oc/` stays `noindex` (it is the app).
+
+Round 5 aligned the fee, final fee and breach notices with the CAV approved forms (no extra content, OC contact person/phone, breach rule/date/required action), attached a PDF of each statutory notice to emails, and added owner credits: money paid in advance or overpaid is held per lot (cash book category “Fees paid in advance”), applied to the lot's oldest fees with the income moved into the right fund, reversible, and refundable.
+
+Round 4 added Victorian public holidays to business-day deadlines and the bank statement import.
+
+Round 3 added the Part 10 workflow and notices (s 153–157), the rules workflow (s 138–142), the essential safety measures register, repair photos, an accessible confirmation dialog in place of the browser's `confirm()`, and optional Durable Object storage.
+
+## Known limits / next steps
+
+- **Concurrency:** on KV alone (no `OC_DO` binding) writes check the version just before saving, which narrows but cannot close the race between two simultaneous editors in different Cloudflare locations. Bind the Durable Object (above) to close it.
+- The essential-safety-measures schedule depends on the occupancy permit or maintenance determination; the portal does not know which measures a building has — copy them in.
+- Owners without email consent still need a printed copy posted. Breach notices (s 155, s 157) can only be given by post or in person (s 158), so the portal prints them but never emails them.
+  (the existing `worker/` `send_email` binding could be extended).
+- Business-day deadlines (certificates s 151, the s 89B(3) arrears cut-off) skip weekends and Victorian public holidays (Public Holidays Act 1993), including additional days. Melbourne Cup Day is treated as a holiday (metropolitan Melbourne); the Friday before the AFL Grand Final is listed to 2026 and estimated as the last Friday in September after that — add each year's gazetted date to `GRAND_FINAL_EVE` in `oc-core/src/util.js`.
+- The fee notice, final fee notice, notice to rectify breach and final notice to rectify breach reproduce the wording of the CAV approved forms (checked November 2026: OC 1, OC 2 and the two breach notices) and carry nothing extra — CAV says a notice that differs from the approved form may be invalid. Re-check consumer.vic.gov.au if CAV revises a form, and update `FEE_UNIT` each 1 July.
+- PDF attachments are rendered by a small built-in layout engine (`website/functions/api/_lib/pdf.js`, using pdf-lib) that understands only the portal's own document HTML; characters outside the standard PDF fonts (e.g. ≥, →, non-Latin scripts) are substituted.
+- Bank feeds are not connected. Payments can be imported from a bank CSV export (Levies → Import bank statement): deposits are matched by the `LOT<n>` reference or by amount, reviewed, then recorded in one step; anything above what a lot owes can be held as a credit.
+- Multi-OC plans (OC1/OC2…) are modelled as separate OCs in the portal.

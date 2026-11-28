@@ -7,7 +7,9 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "build": "node esbuild.config.mjs",
-    "watch": "node esbuild.config.mjs --watch"
+    "watch": "node esbuild.config.mjs --watch",
+    "test": "node --test oc-core/test/*.test.js tests/*.test.mjs",
+    "oc:dev": "node esbuild.config.mjs && node scripts/oc-dev-server.mjs"
   },
   "dependencies": {
     "dotenv": "^16.3.1",

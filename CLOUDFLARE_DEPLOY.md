@@ -149,9 +149,9 @@ Routes (`/zones/{id}/email/routing/rules`):
 
 | From | To |
 |---|---|
-| `hello@strataflow.work` | `matthew.he@capconnex.com.au` |
-| `info@strataflow.work` | `matthew.he@capconnex.com.au` |
-| `accounts@strataflow.work` | `matthew.he@capconnex.com.au` |
+| `hello@strataflow.work` | `matthew.he@outlook.com` (capconnex/Zoho tried again 28 Nov 2026; back on Outlook — see note 5) |
+| `info@strataflow.work` | `matthew.he@outlook.com` |
+| `accounts@strataflow.work` | `matthew.he@outlook.com` |
 
 **Outstanding:** a test message was accepted by Cloudflare's MX
 (`RCPT TO -> 250 2.1.0 Ok`) and produced no bounce, but arrival is not yet

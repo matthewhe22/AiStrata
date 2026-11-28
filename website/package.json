@@ -1,7 +1,10 @@
 {
   "name": "strataflow-website",
   "private": true,
+  "type": "module",
   "dependencies": {
-    "@netlify/blobs": "*"
+    "@anthropic-ai/sdk": "^1.14.0",
+    "@netlify/blobs": "*",
+    "pdf-lib": "1.17.1"
   }
 }

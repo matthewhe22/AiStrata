@@ -1,16 +1,16 @@
-// Build config for the StrataFlow demo app (web/app.jsx -> web/app.js).
-// Vercel runs `npm run build`; this is the entry point for that.
+// Build config.
+//   web/app.jsx        -> web/app.js        StrataFlow manager demo (Vercel)
+//   oc-portal/src/app.jsx -> website/oc/app.js  Self-managed OC portal (Cloudflare Pages)
+// Vercel runs `npm run build`; website/deploy.sh runs it before uploading.
 import { build, context } from "esbuild";
 
 const watch = process.argv.includes("--watch");
 const dev = watch || process.env.NODE_ENV === "development";
 
 /** @type {import('esbuild').BuildOptions} */
-const options = {
-  entryPoints: ["web/app.jsx"],
+const common = {
   bundle: true,
   format: "iife",
-  outfile: "web/app.js",
   target: ["es2019"],
   minify: !dev,
   sourcemap: dev,
@@ -23,10 +23,17 @@ const options = {
   loader: { ".jsx": "jsx" },
 };
 
+const targets = [
+  { ...common, entryPoints: ["web/app.jsx"], outfile: "web/app.js" },
+  { ...common, entryPoints: ["oc-portal/src/app.jsx"], outfile: "website/oc/app.js" },
+];
+
 if (watch) {
-  const ctx = await context(options);
-  await ctx.watch();
-  console.log("watching web/app.jsx ...");
+  for (const t of targets) {
+    const ctx = await context(t);
+    await ctx.watch();
+  }
+  console.log("watching web/app.jsx and oc-portal/src ...");
 } else {
-  await build(options);
+  await Promise.all(targets.map((t) => build(t)));
 }
