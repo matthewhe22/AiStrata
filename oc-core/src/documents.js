@@ -642,3 +642,31 @@ export function certifiedRulesDoc(oc, rulesId) {
   <p class="small muted">Lodge with Land Use Victoria to have the rules recorded. The rules take effect on the day they are recorded, or a later date stated in them (s 142(4)–(5)).</p>`;
   return page(`Rules — ${r.title}`, body, oc);
 }
+
+// ------------------------------------------------------------ written approval decision (model rules 4.1(2), 4.3, 5.2)
+
+const APPROVAL_KIND = {
+  external_change: 'a change to the external appearance of the lot (model rule 5.2)',
+  common_property_alteration: 'an alteration to the common property (model rule 4.3)',
+  common_property_use: 'use of part of the common property (model rule 4.1)',
+  other: 'the matter described below',
+};
+
+export function approvalDecisionDoc(oc, approvalId) {
+  const a = oc.approvals.find((x) => x.id === approvalId);
+  const lot = lotById(oc, a.lotId);
+  const approved = a.status === 'approved';
+  const title = approved ? 'Written approval of the owners corporation' : 'Decision of the owners corporation';
+  const body = `${letterhead(oc, title, `Date<br><strong>${fmtDate(a.decidedAt || todayIso())}</strong>`)}
+  <div class="box"><div class="small muted">To</div><strong>${h(ownerNames(lot))}</strong>, owner of ${h(lotLabel(oc, lot.id))}</div>
+  <p>Your request dated ${fmtDate(a.requestedAt)} for ${h(APPROVAL_KIND[a.kind] || APPROVAL_KIND.other)}:</p>
+  <div class="box">${h(a.description).replace(/\n/g, '<br>')}${a.location ? `<div class="small muted">Location: ${h(a.location)}</div>` : ''}</div>
+  ${approved
+    ? `<p><strong>The owners corporation approves the request${a.conditions ? ', subject to these conditions' : ''}.</strong></p>${a.conditions ? `<div class="box">${h(a.conditions).replace(/\n/g, '<br>')}</div>` : ''}
+       <p class="small">This approval covers only what is described above. Keep any device, screen or other work in good order and repair. Work must comply with any building permit and planning requirements.</p>`
+    : `<p><strong>The owners corporation does not approve the request</strong> for the following reasons:</p><div class="box">${h(a.reasons).replace(/\n/g, '<br>')}</div>
+       <p class="small">If you disagree, you can use the dispute process in the rules, contact Consumer Affairs Victoria, or apply to VCAT.</p>`}
+  ${a.resolutionId ? `<p class="small muted">Decided by resolution: ${h(oc.motions.find((m) => m.id === a.resolutionId)?.title || '')}.</p>` : ''}
+  <div class="sig"><div>For the owners corporation</div><div>Date</div></div>`;
+  return page(title, body, oc);
+}

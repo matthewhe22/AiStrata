@@ -730,3 +730,54 @@ test('fee notice: arrears and interest in the table, first due date at least 28 
   const dues = [...html.matchAll(/<tr><td>(\d{1,2} \w{3} \d{4})<\/td><td>(?!Arrears|Interest)/g)].map((m) => new Date(`${m[1]} UTC`).toISOString().slice(0, 10));
   for (const d of dues) assert.ok(d >= oc.addDays(today, 28), `due ${d} must be >= 28 days after the notice`);
 });
+
+// ------------------------------------------------------------ pain-point features: assignments, approvals, insurance health, deadlock
+test('to-dos can be assigned to an owner, who can then mark them done', () => {
+  const t = threeLotOc();
+  const [l1, l2] = t.ids;
+  t.get().members.push({ id: 'm2', userId: 'u2', role: 'owner', lotId: l2 });
+  const owner = { actor: { userId: 'u2' }, role: 'owner', lotId: l2, today: TODAY };
+  assert.throws(() => t.run('completeObligation', { key: 'bank-account', note: 'done' }, owner), /assigned/);
+  t.run('assignObligation', { key: 'bank-account', lotId: l2, title: 'Open bank account' });
+  assert.equal(oc.buildObligations(t.get(), TODAY).find((o) => o.key === 'bank-account')?.assignedLotId, l2);
+  t.run('completeObligation', { key: 'bank-account', note: 'Opened at the bank' }, owner);
+  assert.ok(t.get().completions['bank-account']);
+  t.run('assignObligation', { key: 'bank-account', lotId: null });
+  assert.equal(t.get().assignments['bank-account'], undefined);
+  assert.ok(l1);
+});
+
+test('approval requests: owners ask, the OC decides in writing, refusals need reasons', () => {
+  const t = threeLotOc();
+  const l2 = t.ids[1];
+  t.get().members.push({ id: 'm2', userId: 'u2', role: 'owner', lotId: l2 });
+  const owner = { actor: { userId: 'u2' }, role: 'owner', lotId: l2, today: TODAY };
+  const id = t.run('requestApproval', { kind: 'external_change', description: 'Install solar panels on the roof of my lot', lotId: t.ids[0] }, owner).id;
+  const a = t.get().approvals.find((x) => x.id === id);
+  assert.equal(a.lotId, l2, 'owners always request for their own lot');
+  assert.ok(oc.buildObligations(t.get(), TODAY).some((o) => o.key === `approval-${id}`));
+  assert.throws(() => t.run('decideApproval', { id, decision: 'refused' }, owner), /administrators|office holders/i);
+  assert.throws(() => t.run('decideApproval', { id, decision: 'refused' }), /reasons/);
+  t.run('decideApproval', { id, decision: 'approved', conditions: 'Panels must sit flat; installer to provide a certificate' });
+  const doc = oc.docs.approvalDecisionDoc(t.get(), id);
+  assert.match(doc, /approves the request, subject to these conditions/);
+  assert.match(doc, /model rule 5\.2/);
+  assert.ok(!oc.buildObligations(t.get(), TODAY).some((o) => o.key === `approval-${id}`));
+});
+
+test('insurance health check flags missing cover and owners’ own policies for two-lot OCs', () => {
+  const t = threeLotOc();
+  const checks = oc.insuranceHealth(t.get(), TODAY);
+  assert.ok(checks.some((c) => /Building insurance/.test(c.label) && c.ok === false));
+  assert.ok(checks.some((c) => /\$20 million/.test(c.label) && c.ok === false));
+  const two = threeLotOc({ ents: [50, 50] });
+  const id = two.ids[0];
+  let h = oc.insuranceHealth(two.get(), TODAY);
+  assert.equal(h.filter((c) => /own building policy/.test(c.label)).length, 2);
+  const lot = two.get().lots.find((l) => l.id === id);
+  two.run('upsertLot', { ...lot, id, ownPolicy: { insurer: 'Insurer A', to: '2027-06-30', coversShared: true } });
+  h = oc.insuranceHealth(two.get(), TODAY);
+  assert.ok(h.some((c) => c.label.startsWith(lotLabel(two, id)) && c.ok === true));
+  assert.ok(oc.buildObligations(two.get(), TODAY).some((o) => o.key === 'deadlock-guide'), 'two-lot OCs get deadlock guidance');
+});
+function lotLabel(t, id) { return oc.lotLabel(t.get(), id); }

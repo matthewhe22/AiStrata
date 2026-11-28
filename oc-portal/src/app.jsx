@@ -54,7 +54,8 @@ function Dashboard() {
   const { oc, today, role, lotId } = useOc();
   const obligations = useMemo(() => buildObligations(oc, today), [oc, today]);
   const score = complianceScore(obligations);
-  const open = obligations.filter((o) => ['overdue', 'due_soon'].includes(o.status));
+  const mine = obligations.filter((o) => lotId && o.assignedLotId === lotId && !['done', 'info'].includes(o.status));
+  const open = [...mine, ...obligations.filter((o) => ['overdue', 'due_soon'].includes(o.status) && !mine.includes(o))];
   const arrears = arrearsSummary(oc, today);
   const bal = fundBalances(oc, today);
   const issues = useMemo(() => checkInvariants(oc), [oc]);
@@ -90,7 +91,7 @@ function Dashboard() {
               {open.slice(0, 8).map((o) => (
                 <li key={o.key}><a href={`#/${o.route || 'compliance'}`}>
                   <Badge status={o.status} />
-                  <div><strong>{o.title}</strong><div className="muted small">{[o.due && `Due ${fmtDate(o.due)}`, o.ref].filter(Boolean).join(' · ')}</div></div>
+                  <div><strong>{o.title}</strong><div className="muted small">{[o.due && `Due ${fmtDate(o.due)}`, o.ref, o.assignedLotId && (o.assignedLotId === lotId ? 'Assigned to you' : `Assigned to ${lotLabel(oc, o.assignedLotId)}`)].filter(Boolean).join(' · ')}</div></div>
                 </a></li>
               ))}
             </ul>
@@ -169,7 +170,7 @@ function MyLot({ lot }) {
 // ------------------------------------------------------------ compliance
 
 function CompliancePage() {
-  const { oc, today, role, run } = useOc();
+  const { oc, today, role, run, lotId } = useOc();
   const [filter, setFilter] = useState('open');
   const [completing, setCompleting] = useState(null);
   const [note, setNote] = useState('');
@@ -209,9 +210,15 @@ function CompliancePage() {
             <div className="ob-f">
               {o.ref && <Ref>{o.ref}</Ref>}
               <span className="grow" />
+              {o.assignedLotId && <span className="assignee">{o.assignedLotId === lotId ? 'Assigned to you' : `Assigned to ${lotLabel(oc, o.assignedLotId)}`}</span>}
+              {role === 'admin' && o.status !== 'done' && o.status !== 'info' && (
+                <select className="inp inp-sm" aria-label={`Assign “${o.title}” to`} value={o.assignedLotId || ''} onChange={(e) => run('assignObligation', { key: o.key, lotId: e.target.value || null, title: o.title })}>
+                  <option value="">Assign to…</option>{oc.lots.map((l) => <option key={l.id} value={l.id}>{lotLabel(oc, l.id)}</option>)}
+                </select>
+              )}
               {o.completion && <span className="muted small">Marked done {o.completion.at}: {o.completion.note}</span>}
               {o.route && o.route !== 'compliance' && <Button size="sm" onClick={() => go(o.route)}>Open</Button>}
-              {role === 'admin' && o.status !== 'done' && o.status !== 'info' && /^(fs-|audit-|bas-|isr-notice-|first-meeting|bank-account)/.test(o.key) && (
+              {o.status !== 'done' && o.status !== 'info' && (role === 'admin' ? /^(fs-|audit-|bas-|isr-notice-|first-meeting|bank-account)/.test(o.key) : o.assignedLotId && o.assignedLotId === lotId) && (
                 <Button size="sm" onClick={() => { setCompleting(o); setNote(''); }}>Mark done</Button>
               )}
               {role === 'admin' && o.completion && <Button size="sm" onClick={() => run('reopenObligation', { key: o.key })}>Reopen</Button>}
