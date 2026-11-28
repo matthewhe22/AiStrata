@@ -34,7 +34,9 @@ StrataFlow Portal — for self-managed owners corporations (Victoria)
 - Does: compliance calendar for the Owners Corporations Act 2006 (Vic); budgets and fees by lot liability; fee notices and final fee notices in the Consumer Affairs Victoria approved forms; bank-statement import and arrears; AGM notice packs, ballots, proxies, quorum and resolution tallies, minutes; insurance, 5-yearly valuations and essential safety measures; owners corporation register; OC certificates (s 151); rules changes (s 138, s 142); Part 10 dispute process with notices to rectify breach.
 - Access: office holders manage records; each lot owner joins with a single-use invitation link and sees the OC's records and their own lot.
 - Not legal advice: it applies the Act and Regulations to the OC's records and cites sections.
-- Pages: https://strataflow.work/self-managed (overview, key rules, FAQ) · https://strataflow.work/guides/self-managed-owners-corporation-victoria (guide) · https://strataflow.work/oc/?demo=1 (demo)
+- Pages: https://strataflow.work/self-managed (overview, key rules, FAQ) · https://strataflow.work/oc/?demo=1 (demo)
+- Guides: https://strataflow.work/guides/ — running a self-managed OC (/guides/self-managed-owners-corporation-victoria), fee notices (/guides/owners-corporation-fee-notice-victoria), AGMs (/guides/owners-corporation-agm-victoria), OC certificates (/guides/owners-corporation-certificate-victoria), two-lot OCs (/guides/two-lot-owners-corporation-victoria)
+- Full-text Q&A for assistants: https://strataflow.work/llms-full.txt
 
 Key rules for a 3-lot owners corporation in Victoria (Owners Corporations Act 2006)
 
