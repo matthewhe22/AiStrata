@@ -7,10 +7,11 @@
 // carries every element the section requires and says which approved form it
 // follows; the OC should check Consumer Affairs Victoria for the current form.
 
-import { escapeHtml as h, fmtMoney, fmtDate, sum, todayIso, addDays } from './util.js';
-import { ACT, STATUTORY, CERT_FEES, feeCapCents } from './law.js';
+import { escapeHtml as h, fmtMoney, fmtDate, sum, todayIso, addDays, addBusinessDays } from './util.js';
+import { ACT, REGS, STATUTORY, CERT_FEES, feeCapCents } from './law.js';
 import { lotById, lotLabel, ownerNames, totals, tierOf, currentInsurance, budgetFor, budgetTotals, lastAgm, currentFy } from './model.js';
-import { levyStatus, outstandingCents, lotBalance, interestCents, planLevyRun } from './levies.js';
+import { levyStatus, outstandingCents, lotBalance, interestCents, planLevyRun, feesPaidUpTo } from './levies.js';
+import { REG16, MODEL_RULES, SCHEDULE_3, SCHEDULE_3_CLOSING } from './forms.js';
 import { financialStatement, fundBalances } from './finance.js';
 import { financialYear } from './util.js';
 import { thresholds } from './voting.js';
@@ -168,10 +169,25 @@ function formHead(oc, title, sub, date) {
 
 // ------------------------------------------------------------ fee notice (s 31) — approved form OC 1
 
-export function feeNotice(oc, lotId, levyIds, { date = todayIso() } = {}) {
+export function feeNotice(oc, lotId, levyIds, { date = todayIso(), includeArrears = true } = {}) {
   const lot = lotById(oc, lotId);
   const levies = oc.levies.filter((l) => levyIds.includes(l.id) && l.lotId === lotId).sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1));
-  const total = sum(levies, outstandingCents);
+  // The approved form's table covers "fee/charge/interest/arrears": earlier fees still unpaid
+  // are shown as arrears, with any interest accrued, so the total is what the owner owes.
+  const arrears = includeArrears
+    ? oc.levies.filter((l) => l.lotId === lotId && !l.voided && !levyIds.includes(l.id) && outstandingCents(l) > 0 && l.issueDate <= date && l.dueDate < date)
+      .sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1))
+    : [];
+  const interest = includeArrears ? sum(oc.levies.filter((l) => l.lotId === lotId && !l.voided), (l) => interestCents(oc, l, date)) : 0;
+  // s 31 / approved form: the first due date must be at least 28 days after the notice.
+  const earliest = addDays(date, STATUTORY.feeNoticePayDays);
+  const rows = [
+    ...arrears.map((l) => ({ dueDate: l.dueDate, description: `Arrears — ${l.description}`, period: l.period, cents: outstandingCents(l) })),
+    ...levies.map((l) => ({ dueDate: l.dueDate < earliest ? earliest : l.dueDate, description: l.description, period: l.period, cents: outstandingCents(l) })),
+    ...(interest > 0 ? [{ dueDate: date, description: `Interest on overdue fees to ${fmtDate(date)}`, cents: interest }] : []),
+  ];
+  const feesCents = sum(rows.slice(0, levies.length + arrears.length), (r) => r.cents);
+  const total = feesCents + interest;
   const pi = oc.settings.penaltyInterest || {};
   const rate = pi.enabled ? Math.min(pi.rate, STATUTORY.penaltyInterestMaxRate) : 0;
   const ref = `LOT${lot.number}`;
@@ -182,7 +198,8 @@ export function feeNotice(oc, lotId, levyIds, { date = todayIso() } = {}) {
   <h2>The following fees/charges are due</h2>
   <p>All amounts listed include GST unless otherwise specified</p>
   <p><strong>Payment is due within 28 days after the date of this notice or by the due date specified below</strong></p>
-  ${feeTable(levies, outstandingCents, total)}
+  ${feeTable(rows, (r) => r.cents, total)}
+  ${oc.profile.gstRegistered ? `<p class="small">The total includes GST of ${fmtMoney(Math.round(feesCents / 11))}.</p>` : ''}
   <h2>Interest</h2>
   <p>Interest will be charged on any overdue fees/charges at:</p>
   <table>${row('Annual interest rate', `${h(rate)} %`)}</table>
@@ -322,8 +339,10 @@ export function registerDoc(oc, { today = todayIso() } = {}) {
 export function certificateDoc(oc, certId, { today = todayIso() } = {}) {
   const c = oc.certificates.find((x) => x.id === certId);
   const lot = lotById(oc, c.lotId);
-  const bal = lotBalance(oc, lot.id, today);
-  const fy = currentFy(oc, today);
+  const issued = c.issuedAt || today;
+  const at = issued; // information is stated as at the date of issue
+  const p = oc.profile;
+  const fy = currentFy(oc, at);
   const budget = budgetFor(oc, fy.label);
   let annualThis = null;
   try { if (budget) annualThis = planLevyRun(oc, budget).annualByLot[lot.id]; } catch { /* no budget */ }
@@ -331,50 +350,168 @@ export function certificateDoc(oc, certId, { today = todayIso() } = {}) {
   const nextBudget = budgetFor(oc, nextFy.label);
   let annualNext = null;
   try { if (nextBudget) annualNext = planLevyRun(oc, nextBudget).annualByLot[lot.id]; } catch { /* none */ }
-  const special = oc.levies.filter((l) => l.lotId === lot.id && l.special && !l.voided);
-  const ins = oc.insurance.filter((p) => p.from <= today && p.to >= today);
-  const openMotions = oc.motions.filter((m) => ['interim', 'interim_special'].includes(m.status));
+  const live = oc.levies.filter((l) => l.lotId === lot.id && !l.voided);
+  const regular = live.filter((l) => !l.special && l.fy === fy.label).sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1));
+  const instalments = [...new Set(regular.map((l) => l.period?.to))].map((to) => regular.filter((l) => l.period?.to === to));
+  const special = live.filter((l) => l.special);
+  const unpaid = live.filter((l) => outstandingCents(l) > 0 && l.issueDate <= at);
+  const bal = lotBalance(oc, lot.id, at);
+  const paidTo = feesPaidUpTo(oc, lot.id);
+  const policies = oc.insurance.filter((x) => x.from <= at && x.to >= at).sort((a, b) => (a.kind < b.kind ? -1 : 1));
+  const s63 = oc.profile.insuranceArrangements?.s63ResolutionId ? oc.motions.find((m) => m.id === oc.profile.insuranceArrangements.s63ResolutionId) : null;
+  const funds = fundBalances(oc, at);
+  const works = oc.maintenance.filter((w) => ['reported', 'quoting', 'approved', 'in_progress'].includes(w.status));
+  const workCost = (w) => (w.quotes.find((q) => q.id === w.approvedQuoteId) || w.quotes[w.quotes.length - 1] || {}).amountCents || 0;
+  const approvedWorks = works.filter((w) => ['approved', 'in_progress'].includes(w.status));
+  const contracts = oc.contracts.filter((x) => !x.end || x.end >= at);
+  const cpContracts = contracts.filter((x) => x.affectsCommonProperty !== false);
+  const serviceAgreements = contracts.filter((x) => x.servicesToOwners);
+  const yearAgo = addDays(at, -365);
+  const notices = oc.ordersNotices.filter((n) => n.date >= yearAgo && !['closed', 'satisfied', 'complied'].includes(String(n.status).toLowerCase()));
+  const proceedings = oc.disputes.filter((d) => d.stage === 'vcat');
+  const likely = [
+    ...oc.disputes.filter((d) => ['final_notice', 'final_decision'].includes(d.stage) || (d.stage === 'decision' && d.events.at(-1)?.decision === 'vcat')).map(() => 'a breach matter that may lead to an application to VCAT (Part 10)'),
+    ...[...new Set(oc.levies.filter((l) => !l.voided && levyStatus(oc, l, at).stage === 'vcat_eligible').map((l) => l.lotId))].map((id) => (id === lot.id ? 'recovery of unpaid fees for this lot through VCAT (s 32, Part 11)' : 'recovery of unpaid fees for another lot through VCAT (s 32, Part 11)')),
+  ];
+  const chair = oc.officeHolders?.chairpersonLotId ? lotById(oc, oc.officeHolders.chairpersonLotId) : null;
+  const agm = lastAgm(oc, addDays(at, 1));
+  const recordedRules = [...(oc.rulesChanges || [])].filter((r) => r.status === 'recorded' && r.recordedAt <= at).sort((a, b) => (a.recordedAt < b.recordedAt ? 1 : -1))[0];
   const turn = CERT_FEES[c.turnaround] || CERT_FEES.standard;
-  const ownerLevies = oc.levies.filter((l) => l.lotId === lot.id && !l.voided && outstandingCents(l) > 0 && l.issueDate <= today);
-  const body = `${letterhead(oc, 'Owners Corporation Certificate', `Issued<br><strong>${fmtDate(c.issuedAt || today)}</strong>`)}
-  <p>Issued under section 151 of the ${ACT} to <strong>${h(c.applicant)}</strong> for <strong>Lot ${h(lot.number)}</strong> on Plan of Subdivision ${h(oc.profile.planNumber)}.</p>
-  <h2>1. Fees and charges</h2>
+  const certNo = `C-${String(c.id).slice(-6).toUpperCase()}`;
+  const row2 = (k, v) => `<tr><td style="width:55%">${k}</td><td>${v}</td></tr>`;
+  const money2 = (cents) => fmtMoney(cents || 0);
+  const item = (letter, title) => `<h2>(${letter}) ${title}</h2><p class="small muted">Reg 16(${letter}): ${h(REG16[letter])}.</p>`;
+
+  const body = `${letterhead(oc, 'Owners Corporation Certificate', `Certificate no.<br><strong>${h(certNo)}</strong>`)}
+  <p>Issued under section 151 of the ${ACT} and regulation 16 of the ${REGS}.</p>
   <table><tbody>
-  <tr><td>Current annual fees for the lot (FY ${h(fy.label)})</td><td class="n">${annualThis != null ? fmtMoney(annualThis) : 'Not yet set'}</td></tr>
-  <tr><td>Fee frequency</td><td class="n">${h(oc.settings.feeFrequency)}</td></tr>
-  <tr><td>Fees and charges unpaid at the date of this certificate</td><td class="n">${fmtMoney(sum(ownerLevies, outstandingCents))}</td></tr>
-  <tr><td>Interest owing on unpaid fees</td><td class="n">${fmtMoney(bal.interestCents)}</td></tr>
-  <tr><td>Fees paid in advance</td><td class="n">${fmtMoney(Math.max(0, -bal.balanceCents))}</td></tr>
-  <tr><td>Fees for the next financial year (FY ${h(nextFy.label)})</td><td class="n">${annualNext != null ? fmtMoney(annualNext) : 'Not yet determined'}</td></tr>
+  ${row2('Owners corporation', `${h(ocName(oc))} — ${h(p.ocNumber || 'OC1')}, Plan of Subdivision ${h(p.planNumber || '—')}${p.abn ? `, ABN ${h(p.abn)}` : ''}`)}
+  ${row2('Address of the land', h(address(oc) || '—'))}
+  ${row2('Lot', `Lot ${h(lot.number)}${lot.unit ? ` (${h(lot.unit)})` : ''} · lot entitlement ${h(lot.entitlement)} of ${h(totals(oc).entitlement)} · lot liability ${h(lot.liability)} of ${h(totals(oc).liability)}`)}
+  ${row2('Applicant', h(c.applicant || '—'))}
+  ${row2('Application received', fmtDate(c.requestedAt))}
+  ${row2('Fee received', c.feePaidAt ? `${fmtDate(c.feePaidAt)} — ${money2(c.feeCents)}` : 'Not yet received')}
+  ${row2('Date of issue', `<strong>${fmtDate(issued)}</strong>${c.feePaidAt ? ` (due by ${fmtDate(addBusinessDays(c.feePaidAt, turn.businessDays))}, s 151(3))` : ''}`)}
   </tbody></table>
-  ${ownerLevies.length ? `<table><thead><tr><th>Unpaid item</th><th>Due</th><th class="n">Amount</th></tr></thead><tbody>${ownerLevies.map((l) => `<tr><td>${h(l.description)}</td><td>${fmtDate(l.dueDate)}</td><td class="n">${fmtMoney(outstandingCents(l))}</td></tr>`).join('')}</tbody></table>` : ''}
-  <h2>2. Special fees or levies</h2><p>${special.length ? special.map((l) => `${h(l.description)} — ${fmtMoney(l.amountCents)}, due ${fmtDate(l.dueDate)}`).join('<br>') : 'No special fees or levies have been struck that remain relevant to this lot.'}</p>
-  <h2>3. Repairs, maintenance and other works</h2><p>${oc.maintenance.filter((w) => ['approved', 'in_progress'].includes(w.status)).map((w) => `${h(w.title)} (${h(w.status.replace('_', ' '))})`).join('<br>') || 'No works approved that are not yet completed.'}</p>
-  <h2>4. Insurance</h2>
-  ${ins.length ? `<table><thead><tr><th>Insurer</th><th>Policy</th><th>Type</th><th class="n">Sum insured</th><th>Period</th></tr></thead><tbody>${ins.map((p) => `<tr><td>${h(p.insurer)}</td><td>${h(p.policyNo)}</td><td>${h(p.kind.replace('_', ' '))}</td><td class="n">${fmtMoney(p.sumInsuredCents)}</td><td>${fmtDate(p.from)} – ${fmtDate(p.to)}</td></tr>`).join('')}</tbody></table>` : '<p>No current insurance policies are held by the owners corporation.</p>'}
-  <h2>5. Maintenance plan and fund</h2><p>${oc.settings.maintenancePlanOptIn ? 'The owners corporation has a maintenance plan.' : 'The owners corporation does not have a maintenance plan (not required for its tier).'} ${budget && budgetTotals(budget).maintenance ? `Maintenance fund budget FY ${h(budget.fy)}: ${fmtMoney(budgetTotals(budget).maintenance)}.` : ''}</p>
-  <h2>6. Rules</h2><p>${oc.profile.rules === 'registered' ? 'The owners corporation has registered rules (copy attached).' : 'The model rules apply (copy attached).'}</p>
-  <h2>7. Funds and liabilities</h2>
+  <p class="small">The information in this certificate is stated as at the date of issue.</p>
+
+  ${item('a', 'Current fees for the lot')}
   <table><tbody>
-  <tr><td>Administrative fund held</td><td class="n">${fmtMoney(fundBalances(oc, today).admin)}</td></tr>
-  <tr><td>Maintenance fund held</td><td class="n">${fmtMoney(fundBalances(oc, today).maintenance)}</td></tr>
-  <tr><td>Approved works not yet paid (liability)</td><td class="n">${fmtMoney(sum(oc.maintenance.filter((w) => ['approved', 'in_progress'].includes(w.status)), (w) => (w.quotes.find((q) => q.id === w.approvedQuoteId) || w.quotes[w.quotes.length - 1] || {}).amountCents || 0))}</td></tr>
+  ${row2(`Annual fees for the lot, FY ${h(fy.label)}`, annualThis != null ? money2(annualThis) : 'Not yet set — no approved budget for this year')}
+  ${row2('Payable', h(oc.settings.feeFrequency))}
+  ${instalments.map((g) => row2(`Instalment for ${fmtDate(g[0].period.from)} – ${fmtDate(g[0].period.to)} (due ${fmtDate(g[0].dueDate)})`, money2(sum(g, (l) => l.amountCents)))).join('')}
+  ${row2(`Annual fees for FY ${h(nextFy.label)}`, annualNext != null ? money2(annualNext) : 'Not yet determined')}
   </tbody></table>
-  <p>${oc.disputes.some((d) => ['cav', 'vcat'].includes(d.stage)) ? 'Contingent liability: the owners corporation is party to a dispute before CAV/VCAT.' : 'No contingent liabilities are recorded.'}</p>
-  <h2>8. Contracts, leases, licences and services affecting the common property</h2>
-  <p>${oc.contracts.filter((c) => c.affectsCommonProperty !== false).map((c) => `${h(c.supplier)} — ${h(c.service)}${c.end ? ` (to ${fmtDate(c.end)})` : ''}`).join('<br>') || 'None recorded.'}</p>
-  <h2>9. Notices, orders, proceedings and interim resolutions</h2>
-  <p>${oc.ordersNotices.filter((n) => n.status !== 'closed').map((n) => `${fmtDate(n.date)} — ${h(n.issuer)}: ${h(n.description)}`).join('<br>') || 'No current notices or orders have been served on the owners corporation.'}</p>
-  <p>${openMotions.map((m) => `Interim resolution: ${h(m.title)} (effective ${fmtDate(m.effectiveFrom)})`).join('<br>') || 'No interim resolutions are pending.'}</p>
-  <p>${oc.disputes.filter((d) => ['vcat', 'cav'].includes(d.stage)).length ? 'The owners corporation is party to a dispute before CAV/VCAT.' : 'The owners corporation is not party to any current VCAT or court proceeding.'}</p>
-  <h2>10. Management and administration</h2><p>The owners corporation is self-managed: no manager is appointed and no administrator has been appointed by VCAT. Contact: ${h(oc.profile.contactEmail || 'the secretary')}.</p>
-  <p>The owners corporation register and records may be inspected by the lot owner, a mortgagee or a prospective purchaser on request (s 146, s 150).</p>
-  <h2>Resolutions of the last AGM</h2>${lastAgm(oc) ? `<p class="small muted">${fmtDate(lastAgm(oc).date)}</p>${resolutionList(oc, lastAgm(oc).id) || '<p>No resolutions recorded.</p>'}` : '<p>No AGM has been held.</p>'}
-  <h2>Attachments (Regulations 2018)</h2><ul><li>Consolidated rules of the owners corporation${oc.profile.rules === 'registered' ? ` as recorded${oc.profile.rulesRecordedDate ? ` on ${fmtDate(oc.profile.rulesRecordedDate)}` : ''}` : ' (model rules)'}</li><li>Copies of all resolutions of the last AGM (above)</li><li>Certificate(s) of currency of insurance</li><li>Statement of advice and information for prospective purchasers and lot owners (approved form)</li></ul>
-  <p class="small muted">Check consumer.vic.gov.au for the current approved/sample certificate form.</p>
-  <p class="small muted">Fee ${c.feePaidAt ? `paid ${fmtDate(c.feePaidAt)}` : 'payable'}: ${fmtMoney(c.feeCents)} (${c.additional ? 'additional certificate, ' : ''}${h(turn.label)}; statutory maximum ${fmtMoney(feeCapCents(c.additional ? turn.additionalUnits : turn.units, oc.settings.feeUnit.value))} at fee unit ${h(oc.settings.feeUnit.value)} for ${h(oc.settings.feeUnit.year)}).</p>
-  <div class="sig"><div>Signed for the owners corporation (secretary / authorised person)</div><div>Date</div></div>`;
+  ${oc.profile.gstRegistered ? '<p class="small">Amounts include GST.</p>' : ''}
+
+  ${item('b', 'Date up to which fees have been paid')}
+  <p><strong>${paidTo ? `Fees for the lot have been paid up to ${fmtDate(paidTo)}.` : 'No fee period for the lot has been paid in full.'}</strong>${bal.creditCents > 0 ? ` A further ${money2(bal.creditCents)} is held as a credit (paid in advance).` : ''}</p>
+
+  ${item('c', 'Unpaid fees or charges')}
+  <table><thead><tr><th>Item</th><th>Due</th><th class="n">Unpaid</th></tr></thead><tbody>
+  ${unpaid.map((l) => `<tr><td>${h(l.description)}</td><td>${fmtDate(l.dueDate)}</td><td class="n">${money2(outstandingCents(l))}</td></tr>`).join('') || '<tr><td colspan="3">None</td></tr>'}
+  ${bal.interestCents > 0 ? `<tr><td colspan="2">Interest on overdue fees (s 29)</td><td class="n">${money2(bal.interestCents)}</td></tr>` : ''}
+  <tr class="total"><td colspan="2">Total unpaid fees and charges</td><td class="n">${money2(sum(unpaid, outstandingCents) + bal.interestCents)}</td></tr>
+  </tbody></table>
+
+  ${item('d', 'Special fees or levies')}
+  ${special.length ? `<table><thead><tr><th>Special fee or levy</th><th>Struck</th><th>Payable</th><th class="n">Amount for this lot</th><th class="n">Unpaid</th></tr></thead><tbody>
+  ${special.map((l) => { const m = l.resolutionId ? oc.motions.find((x) => x.id === l.resolutionId) : null; return `<tr><td>${h(l.description)}</td><td>${fmtDate(m?.decidedAt || l.issueDate)}</td><td>${fmtDate(l.dueDate)}</td><td class="n">${money2(l.amountCents)}</td><td class="n">${money2(outstandingCents(l))}</td></tr>`; }).join('')}
+  </tbody></table>` : '<p>No special fees or levies have been struck for this lot.</p>'}
+
+  ${item('e', 'Repairs, maintenance or other work')}
+  ${works.length ? `<table><thead><tr><th>Work</th><th>Status</th><th class="n">Estimated cost (OC)</th></tr></thead><tbody>
+  ${works.map((w) => `<tr><td>${h(w.title)}${w.location ? ` — ${h(w.location)}` : ''}</td><td>${h(String(w.status).replace('_', ' '))}</td><td class="n">${workCost(w) ? money2(workCost(w)) : 'Not yet quoted'}</td></tr>`).join('')}</tbody></table>
+  <p class="small">These works are expected to be paid from the owners corporation's funds unless a special fee is struck; any special fee would be shared by lot liability (s 24).</p>` : '<p>No repairs, maintenance or other work has been performed or is about to be performed that may incur additional charges.</p>'}
+
+  ${item('f', 'Insurance')}
+  ${policies.length ? `<table><thead><tr><th>Company</th><th>Policy no.</th><th>Kind of policy</th><th>Buildings covered</th><th class="n">Building amount</th><th class="n">Public liability</th><th>Renewal date</th></tr></thead><tbody>
+  ${policies.map((x) => `<tr><td>${h(x.insurer)}</td><td>${h(x.policyNo)}</td><td>${h(x.kind.replace('_', ' '))}</td><td>${h(x.buildingsCovered || (x.kind === 'building' ? (x.coversAllLots ? `All buildings on Plan ${p.planNumber || ''}` : 'Common property buildings') : '—'))}</td><td class="n">${x.kind === 'building' ? money2(x.sumInsuredCents) : '—'}</td><td class="n">${x.kind === 'public_liability' ? money2(x.sumInsuredCents) : (x.publicLiabilityCents ? money2(x.publicLiabilityCents) : '—')}</td><td>${fmtDate(x.to)}</td></tr>`).join('')}</tbody></table>` : `<p>${tierOf(oc) === 5 ? 'The owners corporation holds no insurance (not required for a two-lot owners corporation, s 7A).' : 'The owners corporation holds no current insurance.'}</p>`}
+
+  ${item('g', 'Resolution that members may arrange their own insurance (s 63)')}
+  <p>${s63 ? `Yes — resolved on ${fmtDate(s63.decidedAt)}.` : 'No such resolution has been made.'}</p>
+
+  ${item('h', 'Total funds held')}
+  <table><tbody>
+  ${row2('Administrative fund', money2(funds.admin))}
+  ${row2('Maintenance fund', money2(funds.maintenance))}
+  <tr class="total"><td>Total funds held</td><td>${money2(funds.admin + funds.maintenance)}</td></tr>
+  </tbody></table>
+
+  ${item('i', 'Other liabilities')}
+  ${approvedWorks.length || proceedings.length ? `<ul>${approvedWorks.map((w) => `<li>Approved work not yet paid: ${h(w.title)} — ${workCost(w) ? money2(workCost(w)) : 'amount to be confirmed'}</li>`).join('')}${proceedings.map(() => '<li>Contingent liability: costs of a proceeding before VCAT (see (m)).</li>').join('')}</ul>` : '<p>The owners corporation has no liabilities in addition to those stated in (a) to (d).</p>'}
+
+  ${item('j', 'Contracts, leases, licences or agreements affecting the common property')}
+  <p>${cpContracts.map((x) => `${h(x.supplier)} — ${h(x.service)}${x.start ? `, from ${fmtDate(x.start)}` : ''}${x.end ? ` to ${fmtDate(x.end)}` : ''}${x.amountCents ? `, ${money2(x.amountCents)} a year` : ''}`).join('<br>') || 'None.'}</p>
+
+  ${item('k', 'Agreements to provide services to lot owners, occupiers or the public')}
+  <p>${serviceAgreements.map((x) => `${h(x.supplier)} — ${h(x.service)}${x.end ? ` (to ${fmtDate(x.end)})` : ''}`).join('<br>') || 'None.'}</p>
+
+  ${item('l', 'Notices or orders served in the last 12 months that have not been satisfied')}
+  <p>${notices.map((n) => `${fmtDate(n.date)} — ${h(n.issuer)}: ${h(n.description)}`).join('<br>') || 'None.'}</p>
+
+  ${item('m', 'Legal proceedings')}
+  <p>${proceedings.length ? `The owners corporation is a party to ${proceedings.length} proceeding${proceedings.length === 1 ? '' : 's'} before VCAT about ${proceedings.map((d) => (d.kind === 'fees' ? 'unpaid fees' : 'an alleged breach of the rules or the Act')).join(' and ')}.` : 'The owners corporation is not a party to any legal proceedings.'}</p>
+  <p>${likely.length ? `Circumstances that are likely to give rise to proceedings: ${[...new Set(likely)].join('; ')}.` : 'The owners corporation is not aware of any circumstances likely to give rise to proceedings.'}</p>
+
+  ${item('n', 'Manager')}
+  <p>No — the owners corporation has not appointed, and has not resolved to appoint, a manager. It is self-managed by the lot owners.</p>
+
+  ${item('o', 'Administrator')}
+  <p>No administrator has been appointed for the owners corporation, and there has been no proposal for the appointment of an administrator.</p>
+
+  ${item('p', 'Minutes of the most recent annual general meeting')}
+  <p>${agm ? `The minutes of the annual general meeting held on ${fmtDate(agm.date)} are attached (Attachment C).` : 'No annual general meeting has been held.'}</p>
+
+  <h2>Further information (s 151(4)(b)(v))</h2>
+  <p>Further information on prescribed matters can be obtained by inspection of the owners corporation register.</p>
+
+  <h2>Attachments (s 151(4)(b))</h2>
+  <ol type="A">
+    <li>${recordedRules ? `The consolidated rules of the owners corporation as recorded on ${fmtDate(recordedRules.recordedAt)}` : 'The rules of the owners corporation (the model rules, Schedule 2 of the Owners Corporations Regulations 2018)'}</li>
+    <li>Statement of advice and information for prospective purchasers and lot owners (Schedule 3 of the Regulations)</li>
+    <li>${agm ? `Copy of all resolutions made at, and the minutes of, the last annual general meeting (${fmtDate(agm.date)})` : 'Resolutions of the last annual general meeting — none held'}</li>
+  </ol>
+
+  <h2>Fee</h2>
+  <p class="small">Fee for this certificate: ${money2(c.feeCents)} (${c.additional ? 'additional certificate, ' : ''}${h(turn.label)}). The maximum fee prescribed by regulation 14 for this turnaround is ${money2(feeCapCents(c.additional ? turn.additionalUnits : turn.units, oc.settings.feeUnit.value))} (${c.additional ? turn.additionalUnits : turn.units} fee units at ${fmtMoney(Math.round(oc.settings.feeUnit.value * 100))} for ${h(oc.settings.feeUnit.year)}).</p>
+
+  <h2>Execution</h2>
+  <p>THE COMMON SEAL of ${h(ocName(oc))}, ${h(p.ocNumber || 'OC1')}, Plan of Subdivision ${h(p.planNumber || '')}, was affixed in the presence of the chairperson of the owners corporation (s 21(2A)):</p>
+  <table><tbody>
+  ${row2('Signature', '<div style="height:34px"></div>')}
+  ${row2('Name (in full)', h(chair ? ownerNames(chair) : ''))}
+  ${row2('Address', '')}
+  ${row2('Capacity', `Chairperson of the owners corporation${chair ? `; owner of ${h(lotLabel(oc, chair.id))}` : ''}`)}
+  ${row2('Date', fmtDate(issued))}
+  </tbody></table>
+  <p class="small muted">If anything in this certificate is unclear, please ask the owners corporation${p.contactEmail ? ` (${h(p.contactEmail)})` : ''} before relying on it.</p>
+
+  <div style="page-break-before:always"></div>
+  <h1>Attachment A — Rules of the owners corporation</h1>
+  ${recordedRules ? `<p class="small muted">Consolidated rules as recorded on ${fmtDate(recordedRules.recordedAt)}${recordedRules.effectiveFrom ? `, in effect from ${fmtDate(recordedRules.effectiveFrom)}` : ''}. Where these rules do not deal with a matter, the model rules apply.</p><div>${h(recordedRules.consolidated).replace(/\n/g, '<br>')}</div>`
+    : `<p class="small muted">No rules have been recorded for this owners corporation, so the model rules in Schedule 2 of the Owners Corporations Regulations 2018 apply.</p>${MODEL_RULES.map(([k, t]) => (k === 'h' ? `<h2>${h(t)}</h2>` : k === 's' ? `<h3>${h(t)}</h3>` : `<p>${h(t)}</p>`)).join('')}`}
+
+  <div style="page-break-before:always"></div>
+  <h1>Attachment B — Statement of advice and information for prospective purchasers and lot owners</h1>
+  <p class="small muted">Schedule 3, Owners Corporations Regulations 2018 (regulation 17).</p>
+  ${SCHEDULE_3.map(([t, paras]) => `<h3>${h(t)}</h3>${paras.map((x) => `<p>${h(x)}</p>`).join('')}`).join('')}
+  <p><strong>${h(SCHEDULE_3_CLOSING)}</strong></p>
+
+  <div style="page-break-before:always"></div>
+  <h1>Attachment C — Last annual general meeting</h1>
+  ${agm ? `<p class="small muted">Held ${fmtDate(agm.date)}${agm.time ? ` at ${h(agm.time)}` : ''}${agm.location ? `, ${h(agm.location)}` : ''}.</p>
+  <h2>Resolutions</h2>${resolutionList(oc, agm.id) || '<p>No resolutions were recorded.</p>'}
+  <h2>Minutes</h2>${agmMinutesBody(oc, agm)}` : '<p>No annual general meeting has been held.</p>'}`;
   return page(`OC certificate — Lot ${lot.number}`, body, oc);
+}
+
+/** The minutes section of the last AGM, for inclusion in the certificate (reg 16(p)). */
+function agmMinutesBody(oc, m) {
+  const att = (m.attendance || []).map((a) => `<li>${h(lotLabel(oc, a.lotId))}${a.mode === 'proxy' ? ' (by proxy)' : ''}</li>`).join('');
+  return `<p><strong>Attendance:</strong></p><ul>${att || '<li>Not recorded</li>'}</ul>
+  <p><strong>Quorum:</strong> ${m.quorumMet ? 'present (s 77).' : 'not present — resolutions were interim resolutions (s 78).'}</p>
+  ${m.minutes ? `<div>${h(m.minutes).replace(/\n/g, '<br>')}</div>` : ''}`;
 }
 
 // ------------------------------------------------------------ financial statements (s 34)

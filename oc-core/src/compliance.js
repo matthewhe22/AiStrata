@@ -393,7 +393,7 @@ export function buildObligations(oc, today = todayIso()) {
     }
   }
   const DISPUTE_NEXT = {
-    complaint: ['Hold the grievance meeting', 'Under the dispute process in the rules (model rule 6) the parties meet to try to resolve it.'],
+    complaint: ['Hold the grievance meeting', 'Under the dispute process in the rules (model rule 7) the parties meet within 28 days to try to resolve it.'],
     meeting: ['Decide whether to act (s 153)', 'The OC decides: take action, apply to VCAT, or take no action. Enforcement only if the grievance process did not resolve it.'],
     decision: ['Give the notice that follows the decision', 'No action → notice with reasons to the complainant (s 154). Act → notice to rectify (s 155).'],
     no_action: ['Close the matter', 'The s 154 notice has been given.'],

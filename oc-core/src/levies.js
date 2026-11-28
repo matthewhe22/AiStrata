@@ -170,6 +170,27 @@ export function lotCreditCents(oc, lotId) {
   return sum((oc.credits || []).filter((c) => c.lotId === lotId), creditLeftCents);
 }
 
+/**
+ * Reg 16(b): the date up to which the fees for the lot have been paid — the end of
+ * the last fee period for which every instalment (all funds) has been paid, taking
+ * periods in order. Special levies are reported separately (reg 16(d)).
+ * Returns null when no period has been paid in full.
+ */
+export function feesPaidUpTo(oc, lotId) {
+  const byPeriod = new Map();
+  for (const l of oc.levies.filter((x) => x.lotId === lotId && !x.voided && !x.special && x.period)) {
+    const k = l.period.to;
+    if (!byPeriod.has(k)) byPeriod.set(k, []);
+    byPeriod.get(k).push(l);
+  }
+  let paidTo = null;
+  for (const k of [...byPeriod.keys()].sort()) {
+    if (byPeriod.get(k).every((l) => outstandingCents(l) === 0)) paidTo = k;
+    else break;
+  }
+  return paidTo;
+}
+
 export function inArrears(oc, lotId, today = todayIso()) {
   return lotBalance(oc, lotId, today).overdueCents > 0;
 }

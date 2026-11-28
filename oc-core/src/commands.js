@@ -755,6 +755,8 @@ const handlers = {
       premiumDue: optDate(p.premiumDue, 'Premium due'), premiumPaidDate: optDate(p.premiumPaidDate, 'Premium paid'),
       excessCents: money(p.excess, 'Excess'), certificateDocId: p.certificateDocId || null, notes: str(p.notes, 500),
       coversAllLots: Boolean(p.coversAllLots),
+      buildingsCovered: str(p.buildingsCovered, 200), // reg 16(f)(iv)
+      publicLiabilityCents: p.publicLiability ? money(p.publicLiability, 'Public liability amount') : 0, // combined policies
     };
     assert(data.to > data.from, 'Policy end must be after its start');
     if (data.kind === 'public_liability') assert(data.sumInsuredCents >= STATUTORY.publicLiabilityMinCents || p.acknowledgeBelowMinimum, 'Public liability cover must be at least $20,000,000 (Regulations). Tick to acknowledge if recording a non-compliant policy.');
@@ -853,7 +855,7 @@ const handlers = {
     return { summary: `Certificate ${c.issuedAt ? 'issued' : 'updated'} for ${lotLabel(oc, c.lotId)}` };
   },
 
-  // ------------------------------------------------------------ disputes (Pt 10, model rule 6)
+  // ------------------------------------------------------------ disputes (Pt 10, model rule 7)
   raiseDispute(oc, p, ctx) {
     const d = {
       id: newId('dsp'), subject: str(p.subject, 160), description: str(p.description, 3000),
@@ -861,7 +863,7 @@ const handlers = {
       // Who allegedly breached: the lot owner, or an occupier (tenant) — a notice to an occupier is copied to the owner (s 155(4)).
       respondent: p.againstLotId ? { kind: p.respondentKind === 'occupier' ? 'occupier' : 'owner', name: str(p.respondentName, 120) } : null,
       kind: ['rules', 'fees', 'common_property', 'other'].includes(p.kind) ? p.kind : 'rules',
-      stage: 'complaint', raisedAt: ctx.today, nextStepDue: addDays(ctx.today, 14), raisedBy: ctx.actor?.userId || '',
+      stage: 'complaint', raisedAt: ctx.today, nextStepDue: addDays(ctx.today, 28), raisedBy: ctx.actor?.userId || '',
       events: [{ at: ctx.today, stage: 'complaint', note: 'Complaint lodged with the OC (s 152)' }],
     };
     assert(d.subject, 'Subject is required');
@@ -874,7 +876,7 @@ const handlers = {
 
   /**
    * Part 10 steps, in the order the Act allows:
-   *   complaint → meeting (grievance procedure, model rule 6)
+   *   complaint → meeting (grievance procedure, model rule 7: within 28 days)
    *   → decision (s 153: act | vcat | no_action — act/vcat only after the grievance
    *      procedure failed to resolve it and on reasonable grounds)
    *   → no_action: notice with reasons to the complainant (s 154)
@@ -1059,7 +1061,7 @@ const handlers = {
 
   // ------------------------------------------------------------ register extras
   addContract(oc, p) {
-    const c = { id: newId('con'), supplier: str(p.supplier, 120), service: str(p.service, 200), start: optDate(p.start), end: optDate(p.end), amountCents: money(p.amount), documentId: p.documentId || null, affectsCommonProperty: p.affectsCommonProperty !== false };
+    const c = { id: newId('con'), supplier: str(p.supplier, 120), service: str(p.service, 200), start: optDate(p.start), end: optDate(p.end), amountCents: money(p.amount), documentId: p.documentId || null, affectsCommonProperty: p.affectsCommonProperty !== false, servicesToOwners: Boolean(p.servicesToOwners) }; // reg 16(j), 16(k)
     assert(c.supplier, 'Supplier is required');
     oc.contracts.push(c);
     return { summary: `Recorded contract with ${c.supplier}` };

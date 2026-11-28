@@ -93,7 +93,7 @@ function LotModal({ lot, onClose }) {
 function ContractsTab() {
   const { oc, role, run } = useOc();
   const [add, setAdd] = useState(false);
-  const [f, setF] = useState({ supplier: '', service: '', start: '', end: '', amount: '' });
+  const [f, setF] = useState({ supplier: '', service: '', start: '', end: '', amount: '', affectsCommonProperty: true, servicesToOwners: false });
   return (
     <Card title="Contracts, leases and licences" action={isAdmin(role) && <Button size="sm" onClick={() => setAdd(true)}>Add</Button>} pad={false}>
       <Table rows={oc.contracts} empty={<Empty title="None recorded">e.g. gardening, cleaning, a licence for a phone tower.</Empty>} cols={[
@@ -105,6 +105,9 @@ function ContractsTab() {
         <Field label="Start"><Input type="date" value={f.start} onChange={(v) => setF((x) => ({ ...x, start: v }))} /></Field>
         <Field label="End"><Input type="date" value={f.end} onChange={(v) => setF((x) => ({ ...x, end: v }))} /></Field>
         <Field label="Annual amount ($)"><Input value={f.amount} onChange={(v) => setF((x) => ({ ...x, amount: v }))} /></Field>
+        <div className="field-wide"><Check checked={f.affectsCommonProperty} onChange={(v) => setF((x) => ({ ...x, affectsCommonProperty: v }))} label="Affects the common property (e.g. gardening, cleaning, a lease or licence)" /></div>
+        <div className="field-wide"><Check checked={f.servicesToOwners} onChange={(v) => setF((x) => ({ ...x, servicesToOwners: v }))} label="Provides services to lot owners, occupiers or the public (e.g. bins, internet, security)" /></div>
+        <p className="field-wide muted small">Both are listed on OC certificates (Regs 2018, reg 16(j)–(k)).</p>
       </FormModal>}
     </Card>
   );
@@ -172,7 +175,7 @@ export function InsurancePage() {
 function PolicyModal({ p, onClose }) {
   const { run, today } = useOc();
   const cents = (c) => (c ? (c / 100).toFixed(2) : '');
-  const [f, setF] = useState({ id: p.id, kind: p.kind || 'building', insurer: p.insurer || '', policyNo: p.policyNo || '', broker: p.broker || '', from: p.from || today, to: p.to || addYears(today, 1), sumInsured: cents(p.sumInsuredCents), premium: cents(p.premiumCents), premiumDue: p.premiumDue || '', premiumPaidDate: p.premiumPaidDate || '', excess: cents(p.excessCents), acknowledgeBelowMinimum: false, coversAllLots: Boolean(p.coversAllLots) });
+  const [f, setF] = useState({ id: p.id, kind: p.kind || 'building', insurer: p.insurer || '', policyNo: p.policyNo || '', broker: p.broker || '', from: p.from || today, to: p.to || addYears(today, 1), sumInsured: cents(p.sumInsuredCents), premium: cents(p.premiumCents), premiumDue: p.premiumDue || '', premiumPaidDate: p.premiumPaidDate || '', excess: cents(p.excessCents), acknowledgeBelowMinimum: false, coversAllLots: Boolean(p.coversAllLots), buildingsCovered: p.buildingsCovered || '', publicLiability: cents(p.publicLiabilityCents) });
   const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   return (
     <FormModal title={p.id ? 'Edit policy' : 'Add policy'} wide onClose={onClose} onSubmit={() => run('upsertInsurance', f)}>
@@ -187,6 +190,8 @@ function PolicyModal({ p, onClose }) {
       <Field label="Premium due"><Input type="date" value={f.premiumDue} onChange={s('premiumDue')} /></Field>
       <Field label="Premium last paid"><Input type="date" value={f.premiumPaidDate} onChange={s('premiumPaidDate')} /></Field>
       <Field label="Excess ($)"><Input value={f.excess} onChange={s('excess')} inputMode="decimal" /></Field>
+      {f.kind === 'building' && <Field label="Buildings covered" wide hint="Shown on OC certificates, e.g. “3 townhouses and the carport at 14 Wattle Grove”"><Input value={f.buildingsCovered} onChange={s('buildingsCovered')} /></Field>}
+      {f.kind === 'building' && <Field label="Public liability in this policy ($)" hint="If the same policy also includes public liability"><Input value={f.publicLiability} onChange={s('publicLiability')} inputMode="decimal" /></Field>}
       {f.kind === 'building' && <div className="field-wide"><Check checked={f.coversAllLots} onChange={s('coversAllLots')} label="Policy covers all lots on the plan (required for multi-level plans, s 61)" /></div>}
       {f.kind === 'public_liability' && <div className="field-wide"><Check checked={f.acknowledgeBelowMinimum} onChange={s('acknowledgeBelowMinimum')} label="Record even if below the $20m minimum (it will be flagged)" /></div>}
     </FormModal>
@@ -339,7 +344,8 @@ function CertModal({ onClose }) {
       <Field label="Fee ($)" hint={`Maximum ${fmtMoney(cap)}`}><Input value={f.fee} onChange={s('fee')} placeholder={(cap / 100).toFixed(2)} /></Field>
       <Field label="Request received"><Input type="date" value={f.requestedAt} onChange={s('requestedAt')} /></Field>
       <Field label="Fee paid on" hint="The 10-day clock starts on payment"><Input type="date" value={f.feePaidAt} onChange={s('feePaidAt')} /></Field>
-      <div className="field-wide"><Check checked={f.additional} onChange={s('additional')} label="Additional certificate (same lot, ordered with another — lower fee cap)" /></div>
+      <div className="field-wide"><Check checked={f.additional} onChange={s('additional')} label="Additional certificate — lower fee cap (reg 14(1)(b))" /></div>
+      <p className="field-wide muted small">The lower cap applies to an additional application by the same applicant where the owners corporations are managed by the same owners corporation manager. A self-managed OC can always choose to charge less than the maximum.</p>
     </FormModal>
   );
 }
@@ -441,7 +447,7 @@ function AdvanceModal({ d, onClose }) {
       <Field label="Step" wide><Select value={f.stage} onChange={s('stage')} options={options.map((k) => [k, STAGE_LABEL[k]])} /></Field>
       {f.stage === 'meeting' && <>
         <Field label="Outcome"><Select value={f.outcome} onChange={s('outcome')} options={[['not_resolved', 'Not resolved'], ['resolved', 'Resolved']]} /></Field>
-        <p className="field-wide muted small">Under the model rules the parties meet within 14 working days to try to settle it. Keep notes of what was agreed.</p>
+        <p className="field-wide muted small">Under the model rules (rule 7) the parties meet within 28 days to try to settle it — in person or by video. Keep notes of what was agreed.</p>
       </>}
       {f.stage === 'decision' && <>
         <Field label="The OC decides to"><Select value={f.decision} onChange={s('decision')} options={[['act', 'Take action — give a notice to rectify'], ['vcat', 'Apply to VCAT'], ['no_action', 'Take no action']]} /></Field>

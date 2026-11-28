@@ -10,5 +10,6 @@ export * from './bank.js';
 export * from './commands.js';
 export * from './invariants.js';
 export * as docs from './documents.js';
+export * from './forms.js';
 export { buildDemoOc } from './seed.js';
 export { buildAssistantContext, answerOffline, ocSnapshot, ASSISTANT_SYSTEM } from './assistant.js';

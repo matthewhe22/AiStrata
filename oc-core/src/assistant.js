@@ -145,7 +145,7 @@ const TOPICS = [
   },
   {
     match: /dispute|complain|neighbou?r|noise|breach|grievance|pet|parking/i,
-    answer: (oc) => ({ text: `Start with the grievance procedure in the ${oc.profile.rules === 'registered' ? 'OC’s rules' : 'model rules (rule 6)'}: the complaint is put in writing and the parties meet to discuss it within 14 working days (s 152). If a rule is being breached, the OC can issue a notice to rectify giving at least 28 days (s 155), then a final notice (s 157). Consumer Affairs Victoria offers free dispute help, and VCAT can make orders (Pt 11). Disputes must be reported at the next AGM (s 159). Disputes in the portal tracks each step.`, refs: ['s152', 's155', 's157', 's159'] }),
+    answer: (oc) => ({ text: `Start with the grievance procedure in the ${oc.profile.rules === 'registered' ? 'OC’s rules' : 'model rules (rule 7)'}: the complaint is put in writing in the approved form and the parties meet to discuss it within 28 days (s 152). If a rule is being breached, the OC can issue a notice to rectify giving at least 28 days (s 155), then a final notice (s 157). Consumer Affairs Victoria offers free dispute help, and VCAT can make orders (Pt 11). Disputes must be reported at the next AGM (s 159). Disputes in the portal tracks each step.`, refs: ['s152', 's155', 's157', 's159'] }),
   },
   {
     match: /records?|register|keep|how long|inspect/i,

@@ -685,3 +685,48 @@ test('overpayments are held as credit, applied to later fees and reconcile', () 
   assert.throws(() => t.run('deleteTransaction', { id: t.get().transactions.find((x) => x.creditId).id }), /credit/);
   assert.deepEqual(oc.checkInvariants(t.get()).filter((i) => i.severity === 'error'), []);
 });
+
+// ------------------------------------------------------------ OC certificate (s 151, reg 16) and fee notice (approved form)
+test('OC certificate carries every reg 16 item and the s 151(4)(b) attachments', () => {
+  const today = '2026-11-28';
+  const demo = oc.buildDemoOc(today);
+  const cert = demo.certificates[0];
+  const html = oc.docs.certificateDoc(demo, cert.id, { today });
+  for (const k of 'abcdefghijklmnop') assert.ok(html.includes(`<h2>(${k}) `), `reg 16(${k}) heading`);
+  assert.match(html, /date up to which|paid up to|No fee period/i);
+  assert.match(html, /Total funds held/);
+  assert.match(html, /Further information on prescribed matters can be obtained by inspection of the owners corporation register/);
+  // Schedule 3 statement, verbatim
+  assert.match(html, /What is an owners corporation\?/);
+  assert.match(html, /IF YOU ARE UNCERTAIN ABOUT ANY ASPECT OF THE OWNERS CORPORATION/);
+  // Rules attached: model rules when none recorded, including rule 7's 28 days
+  assert.match(html, /Attachment A — Rules of the owners corporation/);
+  assert.match(html, /within 28 calendar days after the dispute comes to the attention of all the parties/);
+  assert.match(html, /THE COMMON SEAL/);
+  assert.match(html, /s 21\(2A\)/);
+  assert.equal(oc.MODEL_RULES.filter(([k]) => k === 'h').length, 7);
+});
+
+test('fees paid up to: end of the last fully paid period, in order', () => {
+  const t = threeLotOc();
+  approvedBudget(t);
+  t.run('raiseFees', { budgetId: t.get().budgets[0].id }, admin('2026-06-25'));
+  const lot = t.ids[0];
+  assert.equal(oc.feesPaidUpTo(t.get(), lot), null);
+  const q = t.get().levies.filter((l) => l.lotId === lot).sort((a, b) => (a.period.to < b.period.to ? -1 : a.period.to > b.period.to ? 1 : 0));
+  const q1 = q.filter((l) => l.period.to === q[0].period.to);
+  for (const l of q1) t.run('recordPayment', { levyId: l.id, amount: (l.amountCents / 100).toFixed(2), date: '2026-07-05' }, admin('2026-07-05'));
+  assert.equal(oc.feesPaidUpTo(t.get(), lot), q1[0].period.to);
+});
+
+test('fee notice: arrears and interest in the table, first due date at least 28 days out', () => {
+  const today = '2026-11-28';
+  const demo = oc.buildDemoOc(today);
+  const lot3 = demo.lots[2];
+  const future = demo.levies.filter((l) => l.lotId === lot3.id && oc.outstandingCents(l) > 0 && l.dueDate > today);
+  const ids = (future.length ? future : demo.levies.filter((l) => l.lotId === lot3.id)).slice(0, 1).map((l) => l.id);
+  const html = oc.docs.feeNotice(demo, lot3.id, ids, { date: today });
+  assert.match(html, /Arrears — /, 'earlier unpaid fees are shown as arrears');
+  const dues = [...html.matchAll(/<tr><td>(\d{1,2} \w{3} \d{4})<\/td><td>(?!Arrears|Interest)/g)].map((m) => new Date(`${m[1]} UTC`).toISOString().slice(0, 10));
+  for (const d of dues) assert.ok(d >= oc.addDays(today, 28), `due ${d} must be >= 28 days after the notice`);
+});
