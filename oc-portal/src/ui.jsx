@@ -129,8 +129,8 @@ export function FormModal({ title, onClose, onSubmit, submitLabel = 'Save', chil
     setBusy(true);
     setErr('');
     try {
-      await onSubmit();
-      onClose();
+      // Returning false keeps the dialog open (multi-step forms).
+      if ((await onSubmit()) !== false) onClose();
     } catch (ex) {
       setErr(ex.message || String(ex));
     } finally {
@@ -272,9 +272,18 @@ export function openDocument(html, name = 'document') {
   setTimeout(() => URL.revokeObjectURL(url), 120000);
 }
 
+export function downloadFile(name, text, type = 'application/json') {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+}
+
 export function downloadCsv(name, rows) {
   const esc = (v) => {
-    const s = String(v ?? '');
+    let s = String(v ?? '');
+    // Stop spreadsheet formula injection from text fields (names, notes).
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const csv = rows.map((r) => r.map(esc).join(',')).join('\n');

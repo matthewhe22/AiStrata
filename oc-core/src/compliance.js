@@ -14,6 +14,7 @@ import {
 import { levyStatus, outstandingCents, lotCreditCents } from './levies.js';
 import { inForce } from './voting.js';
 import { proceedingsResolutionType } from './commands.js';
+import { reconciliationStatus, budgetOverruns } from './finance.js';
 import { addDays, addMonths, addYears, addBusinessDays, daysBetween, todayIso, fmtMoney, financialYear, sum } from './util.js';
 
 const SOON_DAYS = 30;
@@ -151,7 +152,7 @@ export function buildObligations(oc, today = todayIso()) {
     const st = levyStatus(oc, levy, today);
     const bucket = ladder.get(levy.lotId) || { final: [], vcat: [] };
     if (st.stage === 'overdue' && st.finalNoticeAvailable) bucket.final.push({ levy, st });
-    else if (st.stage === 'vcat_eligible') bucket.vcat.push({ levy, st });
+    else if (st.stage === 'vcat_eligible' && !levy.recovery) bucket.vcat.push({ levy, st });
     ladder.set(levy.lotId, bucket);
   }
   for (const [lotId, b] of ladder) {
@@ -191,6 +192,36 @@ export function buildObligations(oc, today = todayIso()) {
         route: 'levies',
       });
     }
+  }
+
+  // ---------------------------------------------------------------- money controls (good practice)
+  if (oc.transactions.length) {
+    const rec = reconciliationStatus(oc, today);
+    const due = rec.last ? addDays(rec.last.date, 92) : addDays(today, 30);
+    push({
+      key: `reconcile-${rec.last ? rec.last.date : 'first'}`,
+      title: 'Check the cash book against the bank statement',
+      category: 'Money',
+      ref: cite('s33'),
+      why: 'A quarterly bank reconciliation catches missed payments, double entries and unauthorised withdrawals early — the simplest money control for a small OC.',
+      how: rec.last ? `Last reconciled to ${rec.last.date}${rec.last.diffCents ? ` (difference ${fmtMoney(rec.last.diffCents)}: ${rec.last.note})` : ' — agreed'}. Money → Cash book → Reconcile with bank.` : 'Money → Cash book → Reconcile with bank: enter the closing balance from the latest statement.',
+      due,
+      required: false,
+      route: 'money',
+    });
+  }
+  for (const o of budgetOverruns(oc, fy)) {
+    push({
+      key: `overrun-${fy.label}-${o.category}`,
+      title: `Spending on ${o.category} is ${fmtMoney(o.overCents)} over budget`,
+      category: 'Money',
+      ref: cite('s23'),
+      why: 'Spending well beyond the approved budget may need an OC decision, and the AGM will ask about it.',
+      how: `Budget ${fmtMoney(o.budgetCents)}, spent ${fmtMoney(o.actualCents)} in FY ${fy.label}. Check each payment was approved; if more is needed, put a motion to the OC or a revised budget.`,
+      status: 'option',
+      required: false,
+      route: 'money',
+    });
   }
 
   // ---------------------------------------------------------------- meetings
@@ -326,8 +357,10 @@ export function buildObligations(oc, today = todayIso()) {
     ['building', 'Building (reinstatement & replacement) insurance', ins.multiLevel ? cite('s59', 's61') : cite('s59'), ins.buildingWhy, ins.building],
     ['public_liability', 'Public liability insurance (min. $20m)', cite('s60'), ins.publicLiabilityWhy, ins.publicLiability],
   ]) {
-    const cur = currentInsurance(oc, kind, today);
-    const latest = latestInsurance(oc, kind);
+    // Public liability is often a section of the building (strata) policy rather than a separate policy.
+    const bld = kind === 'public_liability' ? currentInsurance(oc, 'building', today) : null;
+    const cur = currentInsurance(oc, kind, today) || (bld?.publicLiabilityCents ? { ...bld, kind, sumInsuredCents: bld.publicLiabilityCents } : null);
+    const latest = latestInsurance(oc, kind) || cur;
     const renewDue = latest ? latest.to : today;
     const lowPl = kind === 'public_liability' && cur && cur.sumInsuredCents < STATUTORY.publicLiabilityMinCents;
     if (!required && !cur) {
@@ -343,6 +376,7 @@ export function buildObligations(oc, today = todayIso()) {
       how: cur ? `${cur.insurer} policy ${cur.policyNo} expires ${cur.to}.${kind === 'building' && ins.multiLevel && !cur.coversAllLots ? ' Multi-level plan: confirm the policy covers all lots (s 61).' : ''} Get renewal quotes ~${oc.settings.insuranceReminderDays} days before.` : 'Arrange cover (a combined residential strata policy usually covers both) and record it in Insurance.',
       due: cur && !lowPl ? renewDue : today,
       status: cur && !lowPl ? (daysBetween(today, renewDue) <= oc.settings.insuranceReminderDays ? 'due_soon' : 'upcoming') : (required ? 'overdue' : 'upcoming'),
+      missing: required && (!cur || lowPl),
       required,
       route: 'insurance',
     });
@@ -569,10 +603,13 @@ export function buildObligations(oc, today = todayIso()) {
 export function complianceScore(obligations) {
   const req = obligations.filter((o) => o.required && o.status !== 'info');
   if (!req.length) return 100;
-  const ok = req.filter((o) => o.status === 'done' || o.status === 'upcoming' || o.status === 'due_soon').length;
+  // A required thing that is missing (e.g. no insurance) or a set-up task not yet done is not
+  // "on track", even inside the 30-day set-up grace period.
+  const ok = req.filter((o) => o.status === 'done' || ((o.status === 'upcoming' || o.status === 'due_soon') && !o.missing && !o.setup)).length;
   const score = Math.round((ok / req.length) * 100);
   // Never show "healthy" while something required is overdue.
-  return req.some((o) => o.status === 'overdue') ? Math.min(score, 79) : score;
+  if (req.some((o) => o.status === 'overdue')) return Math.min(score, 79);
+  return req.some((o) => o.missing) ? Math.min(score, 89) : score;
 }
 
 export function arrearsSummary(oc, today = todayIso()) {
@@ -636,8 +673,9 @@ export function setupSteps(oc, today = todayIso()) {
     { key: 'bank', title: 'Record the OC bank account', why: 'Fee notices tell owners where to pay; the account must be in the OC’s name (s 27).', route: 'settings', done: Boolean(oc.profile.bank?.account && oc.profile.bank?.bsb) },
     { key: 'invite', title: 'Invite the other owners to the portal', why: 'Owners can then see records, vote in ballots and report repairs.', route: 'settings', done: oc.members.length >= Math.min(2, oc.lots.length) },
     { key: 'consent', title: 'Ask owners if they agree to receive notices by email', why: 'Notices can be emailed only to owners who agree; others get them by post.', route: 'register',
-      done: oc.lots.every((l) => (l.owners || []).some((o) => o.emailNotices || o.hasEmail === false) || l.noticeDelivery === 'agent') },
-    { key: 'insurance', title: t5 || (!ins.building && !ins.publicLiability) ? 'Note how shared structures are insured' : 'Record the OC’s insurance policy', why: t5 ? 'Two-lot OCs are exempt from compulsory OC insurance, but shared structures should still be insured.' : 'Building and public liability cover are compulsory (s 59, s 60).', route: 'safety',
+      // Done once every lot either agreed to email, has no email (post only), or uses an agent.
+      done: Boolean(oc.completions?.['setup-consent']) || oc.lots.every((l) => (l.owners || []).some((o) => o.emailNotices || o.hasEmail === false || (o.name && !o.email && !o.hasEmail)) || l.noticeDelivery === 'agent') },
+    { key: 'insurance', title: t5 || (!ins.building && !ins.publicLiability) ? 'Note how shared structures are insured' : 'Record the OC’s insurance policy', why: t5 ? 'Two-lot OCs are exempt from compulsory OC insurance, but shared structures should still be insured.' : 'Building and public liability cover are compulsory (s 59, s 60).', route: 'insurance',
       done: oc.insurance.length > 0 || (!ins.building && !ins.publicLiability && Boolean(oc.completions?.['setup-insurance'])) },
     { key: 'opening', title: 'Enter the bank balance you are starting with', why: 'So the cash book and financial statements match the bank.', route: 'money', done: Boolean(oc.settings.openingBalance?.date) || oc.transactions.length > 0 },
     { key: 'budget', title: `Prepare the FY ${fy.label} budget`, why: 'Fees are set from an approved budget (s 23).', route: 'money', done: Boolean(b) },
@@ -700,7 +738,8 @@ export function insuranceHealth(oc, today = todayIso()) {
     if (building) {
       const nameOk = !building.insuredName || /owners?\s*corp|\boc\b|plan|ps\d/i.test(building.insuredName);
       add(building.insuredName ? nameOk : null, 'Policy is in the owners corporation’s name', building.insuredName ? `Insured: ${building.insuredName}` : 'Add the insured name from the schedule to check it.', cite('s59'));
-      add(daysBetween(today, building.to) > 30, 'Renewal is more than 30 days away', `Renews ${building.to}`, cite('s59'));
+      const far = daysBetween(today, building.to) > 30;
+      add(far, far ? 'Renewal is more than 30 days away' : 'Renews within 30 days — arrange the renewal', `Renews ${building.to}`, cite('s59'));
       if (oc.profile.multiLevel) add(Boolean(building.coversAllLots), 'Covers all lots (multi-level plan)', 'A building above or below another lot or common property must be insured for all lots.', cite('s61'));
     }
   }

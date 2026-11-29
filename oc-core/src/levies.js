@@ -89,51 +89,95 @@ export function planLevyRun(oc, budget, { frequency = oc.settings.feeFrequency }
 export const paidCents = (levy) => sum(levy.payments || [], (p) => p.amountCents);
 export const outstandingCents = (levy) => Math.max(0, levy.amountCents - paidCents(levy));
 
-/** Interest accrued on one levy at `today`, simple daily, only if enabled by resolution (s 29). */
-export function interestCents(oc, levy, today = todayIso()) {
+/** The fee notice first given for this levy (s 31), if any. */
+export const feeNoticeOf = (levy) => (levy.notices || []).find((n) => n.type === 'fee') || null;
+
+/**
+ * s 31(1)-(2): a fee is payable by the date stated on the fee notice, which must be at
+ * least 28 days after the notice is given. The effective due date is therefore the later
+ * of the scheduled date and (date notice given + 28 days). With no fee notice the fee is
+ * not yet legally overdue (returns null).
+ */
+export function effectiveDueDate(levy) {
+  if (levy.interest) return levy.dueDate; // an interest charge is payable when posted
+  const n = feeNoticeOf(levy);
+  if (!n) return null;
+  if (n.dueDate) return n.dueDate;
+  const earliest = addDays(n.date, STATUTORY.feeNoticePayDays);
+  return levy.dueDate > earliest ? levy.dueDate : earliest;
+}
+
+/**
+ * Interest accrued on one levy at `today` (s 29): simple daily interest, only if enabled by
+ * resolution and stated on the fee notice, from the effective due date, on the balance that
+ * was actually outstanding on each day (payments reduce it from the day they are received).
+ * Interest already accrued is kept after the fee is paid. Interest charges do not accrue
+ * interest. Returns the total accrued (see uncharged interest below).
+ */
+export function accruedInterestCents(oc, levy, today = todayIso()) {
   const pi = oc.settings.penaltyInterest || {};
-  if (!pi.enabled) return 0;
+  if (!pi.enabled || levy.interest) return 0;
   if (levy.interestWaiver?.decision === 'waive') return 0; // s 29(3)
-  // Interest must be stated on the fee notice (s 31(2)(b)); none accrues without one.
-  if (!(levy.notices || []).some((n) => n.type === 'fee')) return 0;
+  const due = effectiveDueDate(levy);
+  if (!due || today <= due) return 0;
   const rate = Math.min(Number(pi.rate) || 0, STATUTORY.penaltyInterestMaxRate);
-  const owing = outstandingCents(levy);
-  if (owing <= 0 || today <= levy.dueDate) return 0;
-  const days = daysBetween(levy.dueDate, today);
-  return Math.round((owing * rate * days) / 36500);
+  if (!rate) return 0;
+  // Interest runs from the day after the due date.
+  const pays = (levy.payments || []).filter((p) => p.date <= today).map((p) => ({ date: p.date, cents: p.amountCents }));
+  let balance = levy.amountCents - sum(pays.filter((p) => p.date <= due), (p) => p.cents);
+  let from = due;
+  let acc = 0;
+  for (const p of pays.filter((x) => x.date > due).sort((a, b) => (a.date < b.date ? -1 : 1))) {
+    if (balance > 0) acc += (balance * rate * daysBetween(from, p.date)) / 36500;
+    balance -= p.cents;
+    from = p.date;
+  }
+  if (balance > 0 && today > from) acc += (balance * rate * daysBetween(from, today)) / 36500;
+  return Math.max(0, Math.round(acc));
+}
+
+/** Interest accrued but not yet posted as a charge (what is currently owed as interest). */
+export function interestCents(oc, levy, today = todayIso()) {
+  return Math.max(0, accruedInterestCents(oc, levy, today) - (levy.interestChargedCents || 0));
 }
 
 /**
  * Arrears stage per the statutory ladder:
- *   paid → not_due → due → overdue (fee notice served, > 28 days unpaid → final notice available)
+ *   paid → scheduled → due (fee notice not yet given, or not yet due) → overdue (unpaid
+ *   after the fee notice's due date; final notice available 28 days after the fee notice)
  *   → final_notice (served) → vcat_eligible (28 days after final notice)
  */
 export function levyStatus(oc, levy, today = todayIso()) {
   const owing = outstandingCents(levy);
-  if (owing === 0) return { stage: 'paid', label: 'Paid', owingCents: 0, interestCents: 0 };
   const interest = interestCents(oc, levy, today);
+  if (owing === 0) return { stage: 'paid', label: 'Paid', owingCents: 0, interestCents: interest };
+  if (levy.interest) {
+    return { stage: 'overdue', label: 'Interest charged', owingCents: owing, interestCents: 0, effectiveDue: levy.dueDate, finalNoticeAvailable: false };
+  }
   const finalNotice = (levy.notices || []).filter((n) => n.type === 'final').pop();
+  const due = effectiveDueDate(levy);
   if (finalNotice) {
     const vcatFrom = addDays(finalNotice.date, STATUTORY.vcatAfterFinalDays);
     if (today > vcatFrom) {
-      return { stage: 'vcat_eligible', label: 'VCAT application available', owingCents: owing, interestCents: interest, since: vcatFrom };
+      return { stage: 'vcat_eligible', label: 'VCAT application available', owingCents: owing, interestCents: interest, since: vcatFrom, effectiveDue: due };
     }
-    return { stage: 'final_notice', label: 'Final notice served', owingCents: owing, interestCents: interest, nextActionDate: addDays(vcatFrom, 1) };
+    return { stage: 'final_notice', label: 'Final notice served', owingCents: owing, interestCents: interest, nextActionDate: addDays(vcatFrom, 1), effectiveDue: due };
   }
   if (today < levy.issueDate) return { stage: 'scheduled', label: 'Scheduled', owingCents: owing, interestCents: 0 };
-  // s 31/32: the 28-day clocks run from the date a fee notice was actually given.
-  const feeNotice = (levy.notices || []).find((n) => n.type === 'fee');
+  // s 31/32: the 28-day clocks run from the date a fee notice was actually given. Without a
+  // notice the fee is not legally overdue: no interest, no final notice, no loss of vote.
+  const feeNotice = feeNoticeOf(levy);
   if (!feeNotice) {
     return {
-      stage: today <= levy.dueDate ? 'due' : 'overdue',
-      label: 'Fee notice not yet given',
+      stage: 'due',
+      label: today > levy.dueDate ? 'Fee notice not yet given (scheduled date passed)' : 'Fee notice not yet given',
       owingCents: owing,
-      interestCents: today > levy.dueDate ? interest : 0,
+      interestCents: 0,
       needsFeeNotice: true,
       finalNoticeAvailable: false,
     };
   }
-  if (today <= levy.dueDate) return { stage: 'due', label: 'Due', owingCents: owing, interestCents: 0 };
+  if (today <= due) return { stage: 'due', label: `Due ${due}`, owingCents: owing, interestCents: interest, effectiveDue: due };
   const finalFrom = addDays(feeNotice.date, STATUTORY.finalNoticeAfterDays);
   return {
     stage: 'overdue',
@@ -141,7 +185,8 @@ export function levyStatus(oc, levy, today = todayIso()) {
     owingCents: owing,
     interestCents: interest,
     finalNoticeAvailable: today > finalFrom,
-    nextActionDate: addDays(finalFrom, 1),
+    nextActionDate: addDays(finalFrom > due ? finalFrom : due, 1),
+    effectiveDue: due,
   };
 }
 
@@ -218,3 +263,29 @@ export function materialiseLevyRun(oc, plan, { batchId = newId('run'), now = tod
 }
 
 export { financialYear };
+
+/**
+ * Friendly payment reminders for owners (not a statutory notice): fees whose fee-notice due
+ * date is 1–7 days away ("upcoming"), or passed 3+ days ago before any final notice
+ * ("overdue"). Each reminder is sent once (keys recorded in oc.ownerReminders).
+ */
+export function ownerPaymentReminders(oc, today = todayIso()) {
+  if (!oc.settings.ownerPaymentReminders) return [];
+  const sent = new Set((oc.ownerReminders || []).map((r) => r.key));
+  const byLot = new Map();
+  for (const l of oc.levies) {
+    if (l.voided || l.interest || outstandingCents(l) <= 0) continue;
+    const due = effectiveDueDate(l);
+    if (!due || (l.notices || []).some((n) => n.type === 'final')) continue;
+    const days = daysBetween(today, due);
+    const kind = days >= 1 && days <= 7 ? 'upcoming' : days <= -3 && days >= -60 ? 'overdue' : null;
+    if (!kind || sent.has(`pay-${l.id}-${kind}`)) continue;
+    const r = byLot.get(l.lotId) || { lotId: l.lotId, kind, levies: [], cents: 0, due };
+    if (kind === 'overdue') r.kind = 'overdue';
+    r.levies.push(l);
+    r.cents += outstandingCents(l);
+    if (due < r.due) r.due = due;
+    byLot.set(l.lotId, r);
+  }
+  return [...byLot.values()].map((r) => ({ ...r, keys: r.levies.map((l) => `pay-${l.id}-${daysBetween(today, effectiveDueDate(l)) > 0 ? 'upcoming' : 'overdue'}`) }));
+}

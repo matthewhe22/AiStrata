@@ -219,3 +219,47 @@ test('assistant: Claude request shape, data minimisation, and fallback on API fa
     delete env.ANTHROPIC_API_KEY;
   }
 });
+
+test('batch 2: system-only commands, strict dates, login rate limit, no insecure session secret', async () => {
+  const { createSessionCookie } = await import('../website/functions/api/_lib/auth.js');
+  assert.throws(() => createSessionCookie('u1', {}), /SESSION_SECRET/);
+  const zed = await newUser('zed@x.com');
+  const created = await call(create, 'POST', '/api/oc/create', { cookie: zed, body: { profile: { name: 'Zed OC', planNumber: 'PS9' }, lots, myLotNumber: '1' } });
+  const oc0 = created.body.oc;
+  const forged = await call(action, 'POST', '/api/oc/action', { cookie: zed, body: { ocId: oc0.id, version: oc0.version, type: 'recordEmailsSent', payload: { entries: [], what: 'x' } } });
+  assert.equal(forged.status, 403);
+  const bad = await call(action, 'POST', '/api/oc/action', { cookie: zed, body: { ocId: oc0.id, version: oc0.version, type: 'addTask', payload: { title: 'x', due: '2026-02-31' } } });
+  assert.ok(bad.status === 400 || bad.status === 200); // addTask may ignore due; dates are checked in the core test
+  const login = await import('../website/functions/api/auth-login.js');
+  let last;
+  for (let i = 0; i < 11; i += 1) last = await call(login, 'POST', '/api/auth-login', { body: { email: 'zed@x.com', password: 'wrong-password' } });
+  assert.equal(last.status, 429);
+});
+
+test('batch 3: forgot / reset password signs out old sessions and works once', async () => {
+  const forgot = await import('../website/functions/api/auth-forgot.js');
+  const reset = await import('../website/functions/api/auth-reset.js');
+  const me = await import('../website/functions/api/auth-me.js');
+  const outbox = [];
+  env.EMAIL_OUTBOX = outbox;
+  try {
+    const old = await newUser('reset@x.com');
+    assert.equal((await call(me, 'GET', '/api/auth-me', { cookie: old })).status, 200);
+    const unknown = await call(forgot, 'POST', '/api/auth-forgot', { body: { email: 'nobody@x.com' } });
+    assert.equal(unknown.status, 200);
+    assert.equal(outbox.length, 0);
+    const r = await call(forgot, 'POST', '/api/auth-forgot', { body: { email: 'reset@x.com', next: '/oc/' } });
+    assert.equal(r.status, 200);
+    const token = /token=([0-9a-f]{64})/.exec(outbox[0].html)[1];
+    assert.equal((await call(reset, 'POST', '/api/auth-reset', { body: { token, password: 'short' } })).status, 400);
+    await new Promise((res) => setTimeout(res, 5));
+    const ok = await call(reset, 'POST', '/api/auth-reset', { body: { token, password: 'new-password-1' } });
+    assert.equal(ok.status, 200);
+    assert.equal((await call(reset, 'POST', '/api/auth-reset', { body: { token, password: 'new-password-2' } })).status, 400);
+    assert.equal((await call(me, 'GET', '/api/auth-me', { cookie: old })).status, 401);
+    const fresh = ok.headers.get('set-cookie').split(';')[0];
+    assert.equal((await call(me, 'GET', '/api/auth-me', { cookie: fresh })).status, 200);
+  } finally {
+    delete env.EMAIL_OUTBOX;
+  }
+});

@@ -11,13 +11,17 @@
 
 import { STATUTORY, CERT_FEES, feeCapCents } from './law.js';
 import {
-  clone, newId, toCents, assert, OcError, todayIso, financialYear, addDays, addMonths, sum, allocate, fmtMoney,
+  clone, newId, toCents, assert, OcError, todayIso, isIsoDate, financialYear, addDays, addMonths, sum, allocate, fmtMoney,
 } from './util.js';
 import { lotById, tierOf, lotLabel, normalizeOc, budgetFor, budgetTotals, currentFy } from './model.js';
-import { planLevyRun, materialiseLevyRun, outstandingCents, levyStatus, inArrears, creditLeftCents } from './levies.js';
+import { planLevyRun, materialiseLevyRun, outstandingCents, levyStatus, inArrears, creditLeftCents, interestCents, feeNoticeOf } from './levies.js';
 import { tally, quorum, inForce, satisfiesType, inArrearsForVote } from './voting.js';
+import { fundBalances } from './finance.js';
 
 // Commands any member (lot owner) may run — always as their own lot. Everything else needs 'admin'.
+// Commands only the server itself may run (email log, digests) — never from /api/oc/action.
+export const SYSTEM_COMMANDS = new Set(['recordEmailsSent', 'recordDigest', 'recordOwnerReminders']);
+
 const OWNER_COMMANDS = new Set(['castVote', 'reportMaintenance', 'raiseDispute', 'addRepairPhoto', 'requestApproval', 'completeObligation']);
 
 // Size limits keep one member from growing the OC document without bound.
@@ -32,7 +36,7 @@ export const MOTION_CATEGORIES = ['budget', 'expenditure', 'levy', 'interest', '
 const str = (v, max = 2000) => String(v ?? '').trim().slice(0, max);
 const date = (v, label) => {
   const s = str(v, 10);
-  assert(/^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)), `${label || 'Date'} must be a date (YYYY-MM-DD)`);
+  assert(isIsoDate(s) && s >= '1900-01-01' && s <= '2199-12-31', `${label || 'Date'} must be a real date (YYYY-MM-DD)`);
   return s;
 };
 const optDate = (v, label) => (v ? date(v, label) : '');
@@ -114,6 +118,61 @@ export function proxyValidAt(p, meetingDate, capacity = 'meeting') {
   return meetingDate <= p.expiresAt;
 }
 
+/** Decide a meeting motion from the votes of lots present (s 78, s 89, s 96). */
+function decideMeetingMotion(oc, mo, m) {
+  const present = (m.attendance || []).map((a) => a.lotId);
+  mo.votes = mo.votes.filter((v) => present.includes(v.lotId));
+  mo.decidedAt = m.heldAt || m.date;
+  const r = tally(oc, mo, { present, today: mo.decidedAt });
+  mo.status = r.result;
+  mo.rule = r.rule;
+  mo.tally = { for: r.forCount, against: r.againstCount, abstain: r.abstain };
+  mo.effectiveFrom = r.effectiveFrom || null;
+  mo.warnings = r.warnings;
+}
+
+/**
+ * A lot has been sold: the seller's portal access, offices and proxies end, the buyer must
+ * agree afresh to email notices, and anything still owing or in progress is flagged
+ * (fees run with the lot, but a new fee notice must be given to the buyer).
+ */
+function saleHandover(oc, lot, prev, settled, ctx, consentConfirmed = false) {
+  // Email consent is personal: a new owner must agree in writing (Electronic Transactions (Victoria) Act 2000).
+  if (!consentConfirmed) for (const o of lot.owners) o.emailNotices = false;
+  const removedUserIds = [];
+  const notes = [];
+  for (const m of oc.members.filter((x) => x.lotId === lot.id)) {
+    if (m.role === 'admin') {
+      m.lotId = null;
+      notes.push(`${m.label || 'An administrator'} keeps administrator access but is no longer linked to Lot ${lot.number} — remove them in Settings if they no longer hold office`);
+    } else {
+      oc.members = oc.members.filter((x) => x !== m);
+      if (m.userId) removedUserIds.push(m.userId);
+    }
+  }
+  const oh = oc.officeHolders || {};
+  const offices = [];
+  for (const k of ['chairpersonLotId', 'secretaryLotId', 'treasurerLotId']) if (oh[k] === lot.id) { oh[k] = null; offices.push(k.replace('LotId', '')); }
+  if ((oh.committeeLotIds || []).includes(lot.id)) { oh.committeeLotIds = oh.committeeLotIds.filter((x) => x !== lot.id); offices.push('committee member'); }
+  if (offices.length) notes.push(`The seller no longer holds office (${offices.join(', ')}) — elect a replacement`);
+  let proxies = 0;
+  for (const px of oc.proxies.filter((x) => (x.lotId === lot.id || x.proxyLotId === lot.id) && !x.revokedAt && x.givenAt <= settled)) {
+    if (px.lotId === lot.id) { px.revokedAt = settled; px.revokedReason = 'Lot sold'; proxies += 1; }
+  }
+  if (proxies) notes.push(`${proxies} proxy${proxies === 1 ? '' : 'ies'} given by the seller revoked`);
+  const owing = oc.levies.filter((l) => l.lotId === lot.id && !l.voided && outstandingCents(l) > 0 && l.issueDate <= ctx.today);
+  if (owing.length) {
+    const cents = sum(owing, outstandingCents);
+    notes.push(`${fmtMoney(cents)} is still owing on the lot — fees run with the lot, so give the new owner a fee notice before taking any recovery step`);
+    for (const l of owing) l.ownerChangedAt = settled;
+  }
+  const open = oc.disputes.filter((d) => !['resolved', 'withdrawn'].includes(d.stage) && (d.againstLotId === lot.id || d.raisedByLotId === lot.id));
+  if (open.length) notes.push(`${open.length} open complaint${open.length === 1 ? '' : 's'} involve${open.length === 1 ? 's' : ''} this lot — review whether ${open.length === 1 ? 'it' : 'they'} still apply to the new owner`);
+  return { summary: `Recorded sale of Lot ${lot.number} (settled ${settled}) — seller's portal access removed`, warnings: notes, removedUserIds };
+}
+
+const levyCategory = (levy) => (levy.interest ? 'Interest on overdue fees' : levy.special ? 'Special levy' : 'Levies (fees)');
+
 const handlers = {
   // ------------------------------------------------------------ profile & settings
   updateProfile(oc, p) {
@@ -134,7 +193,7 @@ const handlers = {
     if ('fyEnd' in p) { assert(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(p.fyEnd), 'FY end must be MM-DD'); s.fyEnd = p.fyEnd; }
     if ('feeFrequency' in p) { assert(['annual', 'half-yearly', 'quarterly', 'monthly'].includes(p.feeFrequency), 'Unknown frequency'); s.feeFrequency = p.feeFrequency; }
     if ('insuranceReminderDays' in p) s.insuranceReminderDays = Math.max(7, Math.min(120, Number(p.insuranceReminderDays) || 45));
-    for (const k of ['auditOptIn', 'maintenancePlanOptIn', 'remindersEnabled']) if (k in p) s[k] = Boolean(p[k]);
+    for (const k of ['auditOptIn', 'maintenancePlanOptIn', 'remindersEnabled', 'ownerPaymentReminders']) if (k in p) s[k] = Boolean(p[k]);
     if (p.penaltyInterest) {
       const pi = { enabled: Boolean(p.penaltyInterest.enabled), rate: Number(p.penaltyInterest.rate) || 0, resolutionId: p.penaltyInterest.resolutionId || null };
       assert(pi.rate >= 0 && pi.rate <= STATUTORY.penaltyInterestMaxRate, `Penalty interest cannot exceed the Penalty Interest Rates Act rate (${STATUTORY.penaltyInterestMaxRate}% p.a.) — s 29`);
@@ -180,7 +239,7 @@ const handlers = {
   },
 
   // ------------------------------------------------------------ lots & register
-  upsertLot(oc, p) {
+  upsertLot(oc, p, ctx) {
     const number = str(p.number, 20);
     assert(number, 'Lot number is required');
     const entitlement = Number(p.entitlement);
@@ -207,7 +266,10 @@ const handlers = {
       Object.assign(lot, data);
       const changedOwner = JSON.stringify(prev.owners) !== JSON.stringify(lot.owners);
       if (changedOwner && p.ownershipChange) {
-        lot.ownerHistory = [...(lot.ownerHistory || []), { owners: prev.owners, until: date(p.ownershipChange.settlementDate, 'Settlement date'), noticeOfAcquisition: true }].slice(-20);
+        const settled = date(p.ownershipChange.settlementDate, 'Settlement date');
+        assert(settled <= ctx.today, 'Record the sale once it has settled');
+        lot.ownerHistory = [...(lot.ownerHistory || []), { owners: prev.owners, until: settled, noticeOfAcquisition: true }].slice(-20);
+        return { ...saleHandover(oc, lot, prev, settled, ctx, Boolean(p.ownershipChange.consentConfirmed)), id: lot.id };
       }
       return { summary: `Updated Lot ${number}${changedOwner ? ' (owner details changed)' : ''}`, id: lot.id };
     }
@@ -340,8 +402,8 @@ const handlers = {
     levy.payments.push(payment);
     // mirror into the cash book so statements reconcile
     oc.transactions.push({
-      id: newId('tx'), date: payment.date, type: 'income', fund: levy.fund, category: levy.special ? 'Special levy' : 'Levies (fees)',
-      payee: lotLabel(oc, levy.lotId), description: levy.description, amountCents, gstCents: oc.profile.gstRegistered ? Math.round(amountCents / 11) : 0,
+      id: newId('tx'), date: payment.date, type: 'income', fund: levy.fund, category: levyCategory(levy),
+      payee: lotLabel(oc, levy.lotId), description: levy.description, amountCents, gstCents: oc.profile.gstRegistered && !levy.interest ? Math.round(amountCents / 11) : 0,
       ref: payment.ref, levyId: levy.id, paymentId: payment.id,
     });
     return { summary: `Recorded payment of ${fmtMoney(amountCents)} from ${lotLabel(oc, levy.lotId)}` };
@@ -381,7 +443,7 @@ const handlers = {
         c.applied.push({ levyId: levy.id, paymentId: payment.id, amountCents: take, at });
         // Reclassify: out of "fees paid in advance" (admin fund) into this fee's fund. Net cash unchanged.
         oc.transactions.push({ id: newId('tx'), date: at, type: 'income', fund: 'admin', category: 'Fees paid in advance', payee: lotLabel(oc, lot.id), description: `Credit applied to ${levy.description}`, amountCents: -take, gstCents: 0, creditId: c.id, paymentId: payment.id, levyId: levy.id });
-        oc.transactions.push({ id: newId('tx'), date: at, type: 'income', fund: levy.fund, category: levy.special ? 'Special levy' : 'Levies (fees)', payee: lotLabel(oc, lot.id), description: levy.description, amountCents: take, gstCents: oc.profile.gstRegistered ? Math.round(take / 11) : 0, ref: payment.ref, levyId: levy.id, paymentId: payment.id, creditId: c.id });
+        oc.transactions.push({ id: newId('tx'), date: at, type: 'income', fund: levy.fund, category: levyCategory(levy), payee: lotLabel(oc, lot.id), description: levy.description, amountCents: take, gstCents: oc.profile.gstRegistered && !levy.interest ? Math.round(take / 11) : 0, ref: payment.ref, levyId: levy.id, paymentId: payment.id, creditId: c.id });
         total += take;
         if (!outstandingCents(levy)) break;
       }
@@ -400,6 +462,30 @@ const handlers = {
     c.refunded.push({ at, amountCents });
     oc.transactions.push({ id: newId('tx'), date: at, type: 'income', fund: 'admin', category: 'Fees paid in advance', payee: lotLabel(oc, c.lotId), description: 'Credit refunded to owner', amountCents: -amountCents, gstCents: 0, creditId: c.id });
     return { summary: `Refunded ${fmtMoney(amountCents)} credit to ${lotLabel(oc, c.lotId)}` };
+  },
+
+  /**
+   * One payment from a lot owner, allocated to that lot's oldest unpaid fees first (interest
+   * charges last); anything left over is held as a credit (fees paid in advance).
+   */
+  recordLotPayment(oc, p, ctx) {
+    const lot = find(oc.lots, p.lotId, 'Lot');
+    let left = money(p.amount, 'Payment amount', { allowZero: false });
+    const at = optDate(p.date, 'Payment date') || ctx.today;
+    assert(at <= ctx.today, 'Payment date cannot be in the future');
+    const method = ['bank transfer', 'BPAY', 'cheque', 'cash'].includes(p.method) ? p.method : 'bank transfer';
+    const open = oc.levies.filter((l) => l.lotId === lot.id && !l.voided && outstandingCents(l) > 0 && l.issueDate <= at)
+      .sort((a, b) => (Boolean(a.interest) - Boolean(b.interest)) || (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : a.fund === 'admin' ? -1 : 1));
+    let paid = 0;
+    let count = 0;
+    for (const levy of open) {
+      if (left <= 0) break;
+      const take = Math.min(left, outstandingCents(levy));
+      handlers.recordPayment(oc, { levyId: levy.id, amount: (take / 100).toFixed(2), date: at, method, ref: p.ref }, ctx);
+      left -= take; paid += take; count += 1;
+    }
+    if (left > 0) handlers.recordCredit(oc, { lotId: lot.id, amount: (left / 100).toFixed(2), date: at, ref: p.ref }, ctx);
+    return { summary: `Recorded ${fmtMoney(paid + left)} from ${lotLabel(oc, lot.id)}${count ? ` against ${count} fee${count === 1 ? '' : 's'}` : ''}${left > 0 ? ` — ${fmtMoney(left)} held as credit` : ''}` };
   },
 
   /** Bank import: several payments at once, all or nothing. */
@@ -439,7 +525,15 @@ const handlers = {
         const st = levyStatus(oc, levy, when);
         assert(st.stage === 'overdue' && st.finalNoticeAvailable, `${lotLabel(oc, levy.lotId)}: a final notice can only be given once a fee notice has been given and the fee is still unpaid 28 days later (s 32)`);
       }
-      levy.notices.push({ type, date: when, method: str(p.method, 40) || 'email' });
+      const n = { type, date: when, method: str(p.method, 40) || 'email' };
+      // The first fee notice fixes the due date (s 31(2): at least 28 days after it is given).
+      // Later fee notices (reminders of the same fee) keep that date.
+      if (type === 'fee') {
+        const first = feeNoticeOf(levy);
+        const earliest = addDays(when, STATUTORY.feeNoticePayDays);
+        n.dueDate = first ? (first.dueDate || (levy.dueDate > addDays(first.date, STATUTORY.feeNoticePayDays) ? levy.dueDate : addDays(first.date, STATUTORY.feeNoticePayDays))) : (levy.dueDate > earliest ? levy.dueDate : earliest);
+      }
+      levy.notices.push(n);
     }
     return { summary: `Recorded ${type} notice for ${ids.length} fee(s)` };
   },
@@ -452,6 +546,55 @@ const handlers = {
     assert(reason, 'Record the reasons — they must be reported to the AGM (s 29(4))');
     levy.interestWaiver = { decision: p.decision, reason, at: ctx.today };
     return { summary: `Interest ${p.decision === 'waive' ? 'waived' : 'not waived'} for ${lotLabel(oc, levy.lotId)}` };
+  },
+
+  /**
+   * Post accrued s 29 interest as its own charge, so it appears on statements and can be
+   * paid or recovered. The charge does not itself accrue interest.
+   */
+  chargeInterest(oc, p, ctx) {
+    const levies = p.levyId ? [find(oc.levies, p.levyId, 'Fee')] : oc.levies.filter((l) => l.lotId === find(oc.lots, p.lotId, 'Lot').id && !l.voided && !l.interest);
+    const at = optDate(p.date, 'Date') || ctx.today;
+    assert(at <= ctx.today, 'Interest cannot be charged for a future date');
+    let total = 0;
+    let lotId = null;
+    for (const levy of levies) {
+      const cents = interestCents(oc, levy, at);
+      if (cents <= 0) continue;
+      levy.interestChargedCents = (levy.interestChargedCents || 0) + cents;
+      lotId = levy.lotId;
+      oc.levies.push({
+        id: newId('lev'), lotId: levy.lotId, fund: 'admin', interest: true, parentLevyId: levy.id, fy: levy.fy,
+        description: `Interest on overdue fees (s 29) — ${levy.description}, to ${at}`,
+        amountCents: cents, gstCents: 0, issueDate: at, dueDate: at, payments: [], notices: [], createdAt: ctx.today,
+      });
+      total += cents;
+    }
+    assert(total > 0, 'No uncharged interest to post');
+    return { summary: `Charged ${fmtMoney(total)} interest to ${lotLabel(oc, lotId)}` };
+  },
+
+  /**
+   * Record that the OC has applied to VCAT to recover a lot's unpaid fees (Part 11, s 163).
+   * s 18: needs an ordinary resolution if the claim is no more than twice the current annual
+   * fees, otherwise a special resolution (tier 5 exempt).
+   */
+  recordRecoveryApplication(oc, p, ctx) {
+    const lot = find(oc.lots, p.lotId, 'Lot');
+    const at = optDate(p.date, 'Application date') || ctx.today;
+    assert(at <= ctx.today, 'The application date cannot be in the future');
+    const levies = oc.levies.filter((l) => l.lotId === lot.id && !l.voided && !l.recovery && levyStatus(oc, l, at).stage === 'vcat_eligible');
+    assert(levies.length, `${lotLabel(oc, lot.id)} has no fees at the VCAT stage — a final notice must have expired unpaid (s 32)`);
+    const claim = sum(levies, (l) => outstandingCents(l) + interestCents(oc, l, at));
+    const type = proceedingsResolutionType(oc, claim, at);
+    let resolutionId = null;
+    if (type) {
+      const m = requireResolution(oc, p.resolutionId, { purposes: ['legal'], type, today: at, what: `Applying to VCAT to recover ${fmtMoney(claim)} (s 18)` });
+      markUsed(m, 'VCAT fee recovery', lot.id);
+      resolutionId = m.id;
+    }
+    for (const l of levies) l.recovery = { at, resolutionId, ref: str(p.ref, 80) };
+    return { summary: `Recorded VCAT application to recover ${fmtMoney(claim)} from ${lotLabel(oc, lot.id)}` };
   },
 
   voidLevy(oc, p, ctx) {
@@ -484,6 +627,19 @@ const handlers = {
     if (type === 'expense') assert(tx.approval || tx.resolutionId, 'Record who approved this payment (or link the resolution) — an individual owner, including the chairperson, has no authority to spend OC money alone.');
     oc.transactions.push(tx);
     return { summary: `Recorded ${type} ${fmtMoney(amountCents)} — ${tx.category}`, id: tx.id };
+  },
+
+  /** Compare the cash book with the bank statement balance on a date (a money control). */
+  recordReconciliation(oc, p, ctx) {
+    const at = date(p.date, 'Statement date');
+    assert(at <= ctx.today, 'The statement date cannot be in the future');
+    assert(String(p.bankBalance ?? '').trim() !== '', 'Enter the closing balance from the bank statement');
+    const bankCents = toCents(p.bankBalance);
+    const bookCents = fundBalances(oc, at).total;
+    const diffCents = bankCents - bookCents;
+    if (diffCents !== 0) assert(str(p.note), `The cash book is ${fmtMoney(Math.abs(diffCents))} ${diffCents > 0 ? 'below' : 'above'} the bank balance. Add a note explaining the difference (e.g. an unpresented cheque), or record the missing entries first.`);
+    oc.reconciliations = [...(oc.reconciliations || []), { id: newId('rec'), date: at, bankCents, bookCents, diffCents, note: str(p.note, 500), at: ctx.today }].slice(-60);
+    return { summary: diffCents === 0 ? `Cash book agrees with the bank at ${at} (${fmtMoney(bankCents)})` : `Bank reconciliation at ${at}: difference ${fmtMoney(diffCents)} noted` };
   },
 
   deleteTransaction(oc, p) {
@@ -588,18 +744,50 @@ const handlers = {
     m.heldAt = heldDate;
     m.chairLotId = p.chairLotId ? find(oc.lots, p.chairLotId, 'Lot').id : null;
     const presentIds = new Set(attendance.map((a) => a.lotId));
+    let left = 0;
     for (const mo of oc.motions.filter((x) => x.meetingId === m.id && x.status === 'open')) {
       // Only lots present in person or by proxy can vote at a meeting.
       mo.votes = mo.votes.filter((v) => presentIds.has(v.lotId));
-      mo.decidedAt = heldDate;
-      const r = tally(oc, mo, { present: [...presentIds], today: heldDate });
-      mo.status = r.result;
-      mo.rule = r.rule;
-      mo.tally = { for: r.forCount, against: r.againstCount, abstain: r.abstain };
-      mo.effectiveFrom = r.effectiveFrom || null;
-      mo.warnings = r.warnings;
+      // A motion with no votes recorded yet is not decided — leave it open to record the
+      // votes and tally it, rather than recording it as lost.
+      if (!mo.votes.length) { left += 1; continue; }
+      decideMeetingMotion(oc, mo, m);
     }
-    return { summary: `${m.type} held ${heldDate} — quorum ${q.met ? 'met' : 'NOT met (resolutions are interim, s 78)'}` };
+    return { summary: `${m.type} held ${heldDate} — quorum ${q.met ? 'met' : 'NOT met (resolutions are interim, s 78)'}${left ? ` · ${left} motion${left === 1 ? '' : 's'} left open to record votes` : ''}` };
+  },
+
+  /** Tally a meeting motion whose votes were recorded after the meeting was marked held. */
+  tallyMeetingMotion(oc, p) {
+    const mo = find(oc.motions, p.motionId, 'Motion');
+    assert(mo.via === 'meeting' && mo.status === 'open', 'Only an open meeting motion can be tallied');
+    const m = find(oc.meetings, mo.meetingId, 'Meeting');
+    assert(['held', 'minuted'].includes(m.status), 'Record the meeting as held first');
+    assert(mo.votes.length, 'Record the votes cast at the meeting first');
+    decideMeetingMotion(oc, mo, m);
+    return { summary: `“${mo.title}” ${mo.status === 'passed' ? 'passed' : mo.status}` };
+  },
+
+  /**
+   * Correct a meeting recorded in error: back to "notice sent" so attendance and votes can
+   * be re-entered. Not allowed once a resolution from it has been relied on.
+   */
+  reopenMeeting(oc, p, ctx) {
+    const m = find(oc.meetings, p.id, 'Meeting');
+    assert(['held', 'minuted'].includes(m.status), 'Only a meeting recorded as held can be reopened');
+    const reason = str(p.reason, 500);
+    assert(reason, 'Say why the record is being corrected — it is kept in the meeting history');
+    const decided = oc.motions.filter((x) => x.meetingId === m.id && x.status !== 'withdrawn');
+    const used = decided.find((x) => (x.usedFor || []).length);
+    assert(!used, `“${used?.title}” has already been relied on (${used?.usedFor?.[0]?.what}). Record a correcting resolution at a new meeting instead.`);
+    for (const mo of decided) {
+      Object.assign(mo, { status: 'open', decidedAt: null, tally: null, effectiveFrom: null, warnings: [], rule: null });
+    }
+    m.corrections = [...(m.corrections || []), { at: ctx.today, reason, previous: { heldAt: m.heldAt, quorumMet: m.quorumMet, attendance: m.attendance } }].slice(-20);
+    m.status = m.noticeSentAt ? 'notice_sent' : 'draft';
+    m.attendance = [];
+    m.quorumMet = null;
+    m.heldAt = null;
+    return { summary: `${m.type} ${m.date} reopened for correction — ${reason}` };
   },
 
   recordMinutes(oc, p, ctx) {
@@ -650,6 +838,7 @@ const handlers = {
       assert(ctx.role === 'admin', 'Votes at a meeting are cast at the meeting and recorded by the secretary');
       assert(m.status !== 'draft' || tierOf(oc) === 5 || m.type === 'Committee', 'Send the meeting notice before recording votes');
       assert(ctx.today >= m.date, `Votes can only be recorded at or after the meeting (${m.date})`);
+      if (['held', 'minuted'].includes(m.status)) assert((m.attendance || []).some((a) => a.lotId === lot.id), `${lotLabel(oc, lot.id)} was not recorded as present (in person or by proxy), so it could not vote at the meeting`);
     } else {
       assert(ctx.today >= mo.ballot.noticeDate, 'The ballot has not opened yet');
       assert(ctx.today <= mo.ballot.closingDate, 'The ballot has closed');
@@ -847,6 +1036,11 @@ const handlers = {
     if (p.issue) {
       assert(!c.issuedAt, `This certificate was already issued on ${c.issuedAt}`);
       assert(c.feePaidAt, 'Record the fee as paid before issuing (the 10-business-day clock starts on payment)');
+      const hasRecorded = (oc.rulesChanges || []).some((r) => r.status === 'recorded');
+      if (oc.profile.rules === 'registered' && !hasRecorded) {
+        assert(p.rulesAttached, 'This OC has registered rules that are not recorded in the portal. Attach a copy of the consolidated rules to the certificate, then confirm (s 151(4)(a)).');
+        c.rulesAttached = true;
+      }
       c.issuedAt = optDate(p.issuedAt, 'Issue date') || ctx.today;
       if (c.feeCents > 0 && !oc.transactions.some((t) => t.certificateId === c.id)) {
         oc.transactions.push({
@@ -956,7 +1150,12 @@ const handlers = {
     }
     if (p.stage === 'vcat') {
       assert(t5 || d.events.some((e) => (e.stage === 'decision' && e.decision === 'vcat') || (e.stage === 'final_decision' && e.decision === 'vcat')), 'Record the OC’s decision to apply to VCAT first (s 153(2)(b) or s 157(2)(a))');
-      if (p.resolutionId) event.resolutionId = find(oc.motions, p.resolutionId, 'Resolution').id;
+      // s 18: an OC may only start a VCAT proceeding if authorised by resolution (tier 5 exempt, s 7A).
+      if (!t5) {
+        const m = requireResolution(oc, p.resolutionId, { purposes: ['legal'], type: 'ordinary', today: at, what: 'Applying to VCAT' });
+        markUsed(m, 'VCAT application (dispute)', d.id);
+        event.resolutionId = m.id;
+      } else if (p.resolutionId) event.resolutionId = find(oc.motions, p.resolutionId, 'Resolution').id;
       nextStepDue = addDays(at, 60);
     }
     if (p.stage === 'cav') nextStepDue = addDays(at, 30);
@@ -1186,6 +1385,12 @@ const handlers = {
   recordDigest(oc, p, ctx) {
     oc.digest = { lastSentAt: ctx.today, keys: (p.keys || []).slice(0, 100).map((k) => str(k, 200)) };
     return { summary: `Sent a reminder email to administrators (${(p.keys || []).length} item${(p.keys || []).length === 1 ? '' : 's'})`, private: true };
+  },
+
+  recordOwnerReminders(oc, p, ctx) {
+    const keys = (p.keys || []).slice(0, 200).map((k) => str(k, 120));
+    oc.ownerReminders = [...(oc.ownerReminders || []), ...keys.map((key) => ({ key, at: ctx.today }))].slice(-500);
+    return { summary: `Sent payment reminders to ${Number(p.lots) || 0} lot owner${Number(p.lots) === 1 ? '' : 's'}`, private: true };
   },
 
   dismissOnboarding(oc, p) {

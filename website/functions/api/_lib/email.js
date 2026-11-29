@@ -20,7 +20,7 @@ export function emailConfigured(env) {
 const isEmail = (v) => typeof v === 'string' && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(v);
 
 /** Send one message. Returns { ok, id?, error? } — never throws for delivery failures. */
-export async function sendEmail(env, { to, subject, html, text, attachments }) {
+export async function sendEmail(env, { to, subject, html, text, attachments, idempotencyKey }) {
   const files = (attachments || []).slice(0, 5).map((a) => ({ filename: String(a.filename).replace(/[^\w.\- ]+/g, '_').slice(0, 100), content: a.content }));
   const recipients = (Array.isArray(to) ? to : [to]).filter(isEmail).slice(0, 10);
   if (!recipients.length) return { ok: false, error: 'No valid recipient' };
@@ -33,7 +33,8 @@ export async function sendEmail(env, { to, subject, html, text, attachments }) {
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      // Resend de-duplicates a retried request with the same key for 24 hours.
+      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', ...(idempotencyKey && { 'Idempotency-Key': String(idempotencyKey).slice(0, 256) }) },
       body: JSON.stringify({ from: env.EMAIL_FROM, to: recipients, subject: safeSubject, html, text, ...(files.length && { attachments: files }) }),
     });
     const data = await res.json().catch(() => ({}));

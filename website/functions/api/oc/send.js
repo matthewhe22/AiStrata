@@ -12,7 +12,7 @@
 // Notices go only to people who agreed to receive them by email; the response
 // lists lots that must be sent a printed copy instead.
 import { json } from '../_lib/auth.js';
-import { requireMember, viewFor, saveOcIfUnchanged, errorResponse, rateLimit } from '../_lib/oc-store.js';
+import { requireMember, viewFor, saveOcIfUnchanged, errorResponse, rateLimit, getOc } from '../_lib/oc-store.js';
 import { readJson, methodNotAllowed } from '../_lib/oc-http.js';
 import { sendEmail, emailConfigured, simpleEmail, esc } from '../_lib/email.js';
 import { htmlToPdf, toBase64 } from '../_lib/pdf.js';
@@ -38,7 +38,8 @@ export const onRequestPost = async ({ request, env }) => {
 
     const today = todayIso();
     const ctx = { actor: { userId: m.user.id }, role: 'admin', lotId: m.member.lotId };
-    const apply = (oc, type, payload) => applyCommand(oc, { type, payload }, ctx);
+    const applied = []; // commands applied, replayed onto the latest OC if a save races
+    const apply = (oc, type, payload) => { const r = applyCommand(oc, { type, payload }, ctx); applied.push([type, payload]); return r; };
     const name = m.oc.profile.name || m.oc.profile.planNumber || 'your owners corporation';
     let next = m.oc;
     let what = kind;
@@ -120,7 +121,7 @@ export const onRequestPost = async ({ request, env }) => {
 
     const entries = [];
     for (const msg of messages) {
-      const out = await sendEmail(env, msg);
+      const out = await sendEmail(env, { ...msg, idempotencyKey: `${m.oc.id}:${m.oc.version}:${kind}:${msg.ref || ''}:${msg.lotId || ''}:${msg.to.join(',')}` });
       for (const to of msg.to) entries.push({ kind, lotId: msg.lotId, to, subject: msg.subject, status: out.ok ? 'sent' : 'failed', ref: msg.ref });
     }
     for (const lotId of post) entries.push({ kind, lotId, to: '', subject: 'Printed copy to post', status: 'post', ref: '' });
@@ -129,6 +130,18 @@ export const onRequestPost = async ({ request, env }) => {
 
     next = apply(next, 'recordEmailsSent', { entries, what, private: kind === 'invite' }).oc;
     if (!(await saveOcIfUnchanged(env, next, m.oc.version))) {
+      // The emails went out; someone saved in between. Replay the same steps onto the latest
+      // version once, so the notice is still recorded (invites carry a token, so not replayed).
+      const latest = kind !== 'invite' ? await getOc(env, m.oc.id) : null;
+      if (latest) {
+        try {
+          let again = latest;
+          for (const [type, payload] of applied) again = applyCommand(again, { type, payload }, ctx).oc;
+          if (await saveOcIfUnchanged(env, again, latest.version)) {
+            return json({ oc: viewFor(again, m.member), result: { summary: `Emailed ${what}`, sent: sentCount, failed: entries.filter((e) => e.status === 'failed').length, postLots: post.map((id) => lotLabel(again, id)) } });
+          }
+        } catch (err) { console.error('Replay after conflict failed', err); }
+      }
       return json({ error: 'The email was sent, but someone else changed the OC at the same moment, so it was not recorded. Record it manually.', code: 'conflict' }, 409);
     }
     return json({

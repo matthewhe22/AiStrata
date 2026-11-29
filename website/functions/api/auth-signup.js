@@ -3,6 +3,7 @@ import {
   usersStore, emailIndexStore, hashPassword, createSessionCookie, newUserId,
   publicUser, json, badMethod,
 } from './_lib/auth.js';
+import { rateLimit } from './_lib/oc-store.js';
 
 export const onRequestPost = async ({ request, env }) => {
   let payload;
@@ -19,6 +20,11 @@ export const onRequestPost = async ({ request, env }) => {
   }
 
   const normalizedEmail = String(email).trim().toLowerCase();
+  if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(normalizedEmail) || normalizedEmail.length > 200) return json({ error: 'Enter a valid email address' }, 400);
+  if (String(password).length > 200) return json({ error: 'Password is too long' }, 400);
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const limited = await rateLimit(env, `signup:${ip}`, 10, 3600);
+  if (limited) return limited;
   const emailIndex = emailIndexStore(env);
 
   const existingUserId = await emailIndex.get(normalizedEmail);

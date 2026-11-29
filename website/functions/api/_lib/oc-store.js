@@ -20,7 +20,7 @@
 
 import { timingSafeEqual } from 'node:crypto';
 import { requireUser, json } from './auth.js';
-import { applyCommand, emptyOc, normalizeOc, OcError, todayIso, lotLabel } from '../../../../oc-core/src/index.js';
+import { applyCommand, emptyOc, normalizeOc, OcError, todayIso, lotLabel, SYSTEM_COMMANDS } from '../../../../oc-core/src/index.js';
 
 const K_OC = 'oc:';
 const K_USEROCS = 'userocs:';
@@ -112,8 +112,21 @@ export function errorResponse(err) {
  * failed counter write never blocks the request — this is abuse damping, not
  * an exact quota.
  */
-export async function rateLimit(env, bucket, max, windowSeconds) {
+export async function rateLimit(env, bucket, max, windowSeconds, { cheap = false } = {}) {
   const slot = Math.floor(Date.now() / 1000 / windowSeconds);
+  // High-volume buckets (every portal action) count in the edge cache instead of KV, so
+  // normal use does not spend the KV daily write allowance. Per-location and approximate.
+  const cache = cheap && typeof caches !== 'undefined' && caches.default;
+  if (cache) {
+    try {
+      const url = `https://rl.internal/${encodeURIComponent(bucket)}/${slot}`;
+      const hit = await cache.match(url);
+      const n = hit ? Number(await hit.text()) || 0 : 0;
+      if (n >= max) return json({ error: 'Too many requests — please wait a little and try again.', code: 'rate_limited' }, 429, { 'Retry-After': String(windowSeconds) });
+      await cache.put(url, new Response(String(n + 1), { headers: { 'Cache-Control': `max-age=${windowSeconds * 2}` } }));
+      return null;
+    } catch { /* fall through to KV */ }
+  }
   const key = `rl:${bucket}:${slot}`;
   let n = 0;
   try { n = Number(await kv(env).get(key)) || 0; } catch { return null; }
@@ -269,6 +282,7 @@ export async function runAction(env, { user, oc, member }, { type, payload, vers
   if (version === undefined || version === null || !Number.isInteger(Number(version))) {
     throw new OcError('The request is missing the version you last saw. Refresh the page and try again.', 'version_required');
   }
+  if (SYSTEM_COMMANDS.has(type)) throw new OcError('That action can only be recorded by the portal itself.', 'forbidden', 403);
   if (Number(version) !== oc.version) return { conflict: true, oc };
   const ctx = { actor: { userId: user.id, name: user.fullName }, role: member.role, lotId: member.lotId };
   const { oc: next, result } = applyCommand(oc, { type, payload }, ctx);
@@ -278,6 +292,7 @@ export async function runAction(env, { user, oc, member }, { type, payload, vers
   }
 
   if (result.removed?.userId) await removeFromList(env, K_USEROCS + result.removed.userId, oc.id);
+  for (const uid of result.removedUserIds || []) await removeFromList(env, K_USEROCS + uid, oc.id);
   if (result.fileId) await kv(env).delete(`${K_FILE}${oc.id}:${result.fileId}`);
   return { oc: next, result };
 }

@@ -168,3 +168,24 @@ export const SECTIONS = {
 export function cite(...keys) {
   return keys.map((k) => (k.startsWith('r') ? k : `s ${k.slice(1)}`)).join(', ');
 }
+
+/**
+ * s 67 (documents the applicant for registration — usually the developer — must provide at
+ * the first meeting) and s 67A (disclosures). AustLII consolidation, checked Nov 2026;
+ * para (h) is repealed.
+ */
+export const FIRST_MEETING_HANDOVER = [
+  ['register', 's 67(1)(a)', 'The owners corporation register'],
+  ['accounts', 's 67(1)(b)', 'Any accounts or records made on behalf of the owners corporation'],
+  ['books', 's 67(1)(c)', 'Books to keep the minutes, accounts and other records'],
+  ['maintenance-plan', 's 67(1)(d)', 'A maintenance plan'],
+  ['plans', 's 67(1)(e)', 'A copy of the plan of subdivision and all related building plans, planning documents and similar documents'],
+  ['legislation', 's 67(1)(f)', 'A copy of the Owners Corporations Act and regulations, and the Subdivision Act 1988 and its regulations'],
+  ['contracts', 's 67(1)(g)', 'Any contracts, leases and licences binding on or benefiting the owners corporation'],
+  ['warranty-suppliers', 's 67(1)(i)', 'Names of the companies, tradespeople or suppliers who gave a warranty or guarantee, with copies'],
+  ['maintenance-manual', 's 67(1)(j)', 'The building maintenance manual'],
+  ['asset-register', 's 67(1)(k)', 'An asset register'],
+  ['warranties', 's 67(1)(l)', 'Copies (or details) of any warranties'],
+  ['permits', 's 67(1)(m)', 'Copies of specifications, reports, certificates, permits, notices or orders about the plan of subdivision'],
+  ['manager-disclosure', 's 67A', 'Disclosure of any relationship with the OC manager, and any financial transactions or benefits arising from it'],
+];

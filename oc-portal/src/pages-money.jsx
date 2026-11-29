@@ -3,7 +3,7 @@ import React, { useMemo, useState } from 'react';
 import {
   levyStatus, outstandingCents, lotBalance, planLevyRun, budgetFor, budgetTotals, currentFy, financialYear,
   financialStatement, gstSummary, fundBalances, lotLabel, ownerNames, fmtMoney, addDays, addMonths, docs, sum, tierOf,
-  currentAnnualFeesCents, STATUTORY, noticeRecipients, readBankCsv, matchDeposits, allocateDeposits,
+  currentAnnualFeesCents, STATUTORY, noticeRecipients, readBankCsv, matchDeposits, allocateDeposits, effectiveDueDate, proceedingsResolutionType, interestCents, reconciliationStatus, taxSummary,
 } from '../../oc-core/src/index.js';
 import { useOc } from './ctx.js';
 import { usableResolutions, resolutionOptions } from './resolutions.js';
@@ -124,6 +124,7 @@ function AdminLevies() {
       <PageHeader title="Levies & arrears" sub={<>Fees are shared by lot liability <Ref>s 28</Ref>. Fee notice → 28 days <Ref>s 31</Ref> → final notice <Ref>s 32</Ref> → VCAT <Ref>s 163</Ref>.</>}
         actions={isAdmin(role) && <>
           {budget?.status === 'approved' && !raised && <Button kind="primary" onClick={() => setModal({ type: 'raise' })}>Raise FY {fy.label} fees</Button>}
+          {live.some((l) => !l.interest && l.issueDate <= today && outstandingCents(l) > 0 && !(l.notices || []).some((n) => n.type === 'fee')) && <Button kind="primary" onClick={() => setModal({ type: 'bulknotice' })}>Fee notices for all lots…</Button>}
           {live.length > 0 && <Button onClick={() => setModal({ type: 'bank' })}>Import bank statement</Button>}
           <Button onClick={() => setModal({ type: 'special' })}>Special levy</Button>
         </>} />
@@ -145,6 +146,7 @@ function AdminLevies() {
               {b.creditCents > 0 && <div className="lotcard-n"><span>Credit held</span><Money cents={b.creditCents} /></div>}
               {isAdmin(role) && <div className="row wrap" style={{ marginTop: 8 }}>
                 {b.creditCents > 0 && b.balanceCents > 0 && <Button size="sm" kind="primary" onClick={() => run('applyCredit', { lotId: lot.id }).catch((e) => toast(e.message, 'err'))}>Apply credit</Button>}
+                {b.balanceCents > 0 && <Button size="sm" kind="primary" onClick={() => setModal({ type: 'lotpay', lotId: lot.id })}>Record payment…</Button>}
                 <Button size="sm" onClick={() => setModal({ type: 'credit', lotId: lot.id })}>Paid in advance…</Button>
                 {(oc.credits || []).some((c) => c.lotId === lot.id && c.amountCents - c.applied.reduce((n, a) => n + a.amountCents, 0) - c.refunded.reduce((n, r) => n + r.amountCents, 0) > 0) && <Button size="sm" onClick={() => setModal({ type: 'refund', lotId: lot.id })}>Refund credit</Button>}
               </div>}
@@ -161,7 +163,7 @@ function AdminLevies() {
         <Table rows={rows} empty={<Empty title="Nothing to show">No fee instalments match this filter.</Empty>} cols={[
           { h: 'Lot', r: (l) => lotLabel(oc, l.lotId) },
           { h: 'Description', r: (l) => <>{l.description}<div className="muted small">Notice <D d={(l.notices || []).find((n) => n.type === 'fee')?.date || l.issueDate} /></div></> },
-          { h: 'Due', r: (l) => <D d={l.dueDate} /> },
+          { h: 'Due', r: (l) => (effectiveDueDate(l) ? <D d={effectiveDueDate(l)} /> : <span className="muted small">Scheduled <D d={l.dueDate} /></span>) },
           { h: 'Amount', n: true, r: (l) => <Money cents={l.amountCents} /> },
           { h: 'Owing', n: true, r: (l) => <Money cents={l.st.owingCents} /> },
           { h: 'Status', r: (l) => <Badge status={l.st.stage}>{l.st.label}</Badge> },
@@ -170,8 +172,11 @@ function AdminLevies() {
               {l.st.owingCents > 0 && <Button size="sm" onClick={() => setModal({ type: 'pay', levy: l })}>Payment</Button>}
               {l.st.owingCents > 0 && l.issueDate <= today && <Button size="sm" onClick={() => setModal({ type: 'notice', levy: l, kind: 'fee' })}>Fee notice</Button>}
               {l.st.finalNoticeAvailable && <Button size="sm" kind="danger" onClick={() => setModal({ type: 'notice', levy: l, kind: 'final' })}>Final notice</Button>}
+              {l.st.stage === 'vcat_eligible' && !l.recovery && <Button size="sm" onClick={() => setModal({ type: 'recovery', lotId: l.lotId })}>VCAT application…</Button>}
+              {l.recovery && <span className="muted small">VCAT applied <D d={l.recovery.at} /></span>}
               {l.payments?.length > 0 && <Button size="sm" onClick={() => setModal({ type: 'payments', levy: l })}>Receipts</Button>}
               {l.st.interestCents > 0 && !l.interestWaiver && <Button size="sm" onClick={() => setModal({ type: 'waiver', levy: l })}>Interest…</Button>}
+              {l.st.interestCents > 0 && l.interestWaiver?.decision !== 'waive' && <Button size="sm" onClick={async () => { if (await confirmDialog(`Post ${fmtMoney(l.st.interestCents)} of interest as a charge on ${lotLabel(oc, l.lotId)}'s account? It then appears on statements and fee notices and can be paid or recovered.`, { confirmLabel: 'Charge interest' })) run('chargeInterest', { levyId: l.id }).catch((e) => toast(e.message, 'err')); }}>Charge interest</Button>}
             </div>) },
         ]} />
       </Card>
@@ -184,6 +189,9 @@ function AdminLevies() {
       {modal?.type === 'bank' && <BankImportModal onClose={() => setModal(null)} />}
       {modal?.type === 'special' && <SpecialLevyModal onClose={() => setModal(null)} />}
       {modal?.type === 'waiver' && <WaiverModal levy={modal.levy} onClose={() => setModal(null)} />}
+      {modal?.type === 'bulknotice' && <BulkNoticeModal onClose={() => setModal(null)} />}
+      {modal?.type === 'lotpay' && <LotPaymentModal lotId={modal.lotId} onClose={() => setModal(null)} />}
+      {modal?.type === 'recovery' && <RecoveryModal lotId={modal.lotId} onClose={() => setModal(null)} />}
       {modal?.type === 'payments' && (
         <FormModal title="Payments received" submitLabel="Close" onClose={() => setModal(null)} onSubmit={async () => {}}>
           <ul className="facts field-wide">{modal.levy.payments.map((p) => (
@@ -193,6 +201,92 @@ function AdminLevies() {
         </FormModal>
       )}
     </>
+  );
+}
+
+function RecoveryModal({ lotId, onClose }) {
+  const { oc, run, today } = useOc();
+  const levies = oc.levies.filter((l) => l.lotId === lotId && !l.voided && !l.recovery && levyStatus(oc, l, today).stage === 'vcat_eligible');
+  const claim = sum(levies, (l) => outstandingCents(l) + interestCents(oc, l, today));
+  const type = proceedingsResolutionType(oc, claim, today);
+  const options = type ? usableResolutions(oc, today, { purposes: ['legal'], type }) : [];
+  const [f, setF] = useState({ resolutionId: '', date: today, ref: '' });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <FormModal title={`VCAT fee recovery — ${lotLabel(oc, lotId)}`} submitLabel="Record application" onClose={onClose}
+      onSubmit={() => run('recordRecoveryApplication', { lotId, ...f, resolutionId: f.resolutionId || undefined })}>
+      <p className="field-wide">Claim: <strong>{fmtMoney(claim)}</strong> ({levies.length} fee{levies.length === 1 ? '' : 's'} plus interest). {type
+        ? <>Starting a VCAT proceeding needs {type === 'ordinary' ? 'an ordinary' : 'a special'} resolution — the claim is {type === 'ordinary' ? 'no more' : 'more'} than twice the current annual fees <Ref>s 18</Ref>.</>
+        : <>Two-lot OCs do not need a resolution to start proceedings <Ref>s 7A</Ref>.</>} Consider a payment plan first.</p>
+      {type && <Field label="Resolution" wide><Select value={f.resolutionId} onChange={s('resolutionId')} options={resolutionOptions(options)} /></Field>}
+      {type && !options.length && <p className="callout field-wide">No {type} “legal” resolution is in force yet. Create one in Meetings &amp; votes (template: “Apply to VCAT to recover fees”).</p>}
+      <Field label="Date lodged with VCAT"><Input type="date" value={f.date} onChange={s('date')} /></Field>
+      <Field label="VCAT reference (optional)"><Input value={f.ref} onChange={s('ref')} /></Field>
+    </FormModal>
+  );
+}
+
+/** Give fee notices for every lot with fees issued but not yet noticed: email where agreed, print the rest. */
+function BulkNoticeModal({ onClose }) {
+  const { oc, run, send, today, emailEnabled, toast } = useOc();
+  const groups = oc.lots.map((lot) => {
+    const levies = oc.levies.filter((l) => l.lotId === lot.id && !l.voided && !l.interest && l.issueDate <= today && outstandingCents(l) > 0 && !(l.notices || []).some((n) => n.type === 'fee'));
+    return { lot, levies, rec: noticeRecipients(oc, lot.id), cents: levies.reduce((n, l) => n + outstandingCents(l), 0) };
+  }).filter((g) => g.levies.length);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState({});
+  const emailable = groups.filter((g) => !g.rec.needsPost && g.rec.emails.length && emailEnabled);
+  const postal = groups.filter((g) => !emailable.includes(g));
+  const emailAll = async () => {
+    setBusy(true);
+    for (const g of emailable) {
+      if (done[g.lot.id]) continue;
+      try { await send('fee', { lotId: g.lot.id, levyIds: g.levies.map((l) => l.id) }); setDone((x) => ({ ...x, [g.lot.id]: 'emailed' })); } catch (e) { toast(`${lotLabel(oc, g.lot.id)}: ${e.message}`, 'err'); }
+    }
+    setBusy(false);
+  };
+  const recordPosted = async () => {
+    setBusy(true);
+    for (const g of postal) {
+      if (done[g.lot.id]) continue;
+      try { await run('recordNotice', { type: 'fee', levyIds: g.levies.map((l) => l.id), date: today, method: 'post' }); setDone((x) => ({ ...x, [g.lot.id]: 'posted' })); } catch (e) { toast(`${lotLabel(oc, g.lot.id)}: ${e.message}`, 'err'); }
+    }
+    setBusy(false);
+  };
+  return (
+    <FormModal title="Fee notices for all lots" wide onClose={onClose} submitLabel="Close" onSubmit={async () => {}}>
+      <p className="field-wide">Each lot gets a fee notice in the approved form with at least 28 days to pay <Ref>s 31</Ref>. Owners who agreed to email notices can be emailed now; the others need a printed copy posted or handed to them.</p>
+      <div className="field-wide">
+        <Table rows={groups} cols={[
+          { h: 'Lot', r: (g) => lotLabel(oc, g.lot.id) },
+          { h: 'Fees', n: true, r: (g) => fmtMoney(g.cents) },
+          { h: 'How', r: (g) => (emailable.includes(g) ? `Email (${g.rec.emails.length})` : 'Post / by hand') },
+          { h: '', r: (g) => (done[g.lot.id] ? <Badge status="paid">{done[g.lot.id] === 'emailed' ? 'Emailed' : 'Recorded'}</Badge>
+            : !emailable.includes(g) && <Button size="sm" onClick={() => openDocument(docs.feeNotice(oc, g.lot.id, g.levies.map((l) => l.id), { date: today }), `fee-notice-lot-${g.lot.number}`)}>Print</Button>) },
+        ]} />
+      </div>
+      <div className="row wrap field-wide">
+        {emailable.length > 0 && <Button kind="primary" disabled={busy} onClick={emailAll}>{busy ? 'Working…' : `Email ${emailable.length} notice${emailable.length === 1 ? '' : 's'} now`}</Button>}
+        {postal.length > 0 && <Button disabled={busy} onClick={recordPosted}>Record {postal.length} printed notice{postal.length === 1 ? '' : 's'} as posted today</Button>}
+      </div>
+      {!emailEnabled && <p className="muted small field-wide">Email sending isn't switched on for this portal yet — print each notice and send it yourself.</p>}
+    </FormModal>
+  );
+}
+
+function LotPaymentModal({ lotId, onClose }) {
+  const { oc, run, today } = useOc();
+  const owing = oc.levies.filter((l) => l.lotId === lotId && !l.voided && l.issueDate <= today).reduce((n, l) => n + outstandingCents(l), 0);
+  const [f, setF] = useState({ amount: (owing / 100).toFixed(2), date: today, method: 'bank transfer', ref: `LOT${oc.lots.find((l) => l.id === lotId)?.number || ''}` });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <FormModal title={`Record payment — ${lotLabel(oc, lotId)}`} onClose={onClose} submitLabel="Record payment" onSubmit={() => run('recordLotPayment', { lotId, ...f })}>
+      <p className="muted field-wide">Owing now {fmtMoney(owing)}. The payment is applied to the oldest unpaid fees first; anything extra is held as a credit for the next fees. Each part is added to the cash book.</p>
+      <Field label="Amount ($)"><Input value={f.amount} onChange={s('amount')} inputMode="decimal" /></Field>
+      <Field label="Date received"><Input type="date" value={f.date} onChange={s('date')} /></Field>
+      <Field label="Method"><Select value={f.method} onChange={s('method')} options={['bank transfer', 'BPAY', 'cheque', 'cash']} /></Field>
+      <Field label="Bank reference"><Input value={f.ref} onChange={s('ref')} /></Field>
+    </FormModal>
   );
 }
 
@@ -326,7 +420,6 @@ function OwnerLevies() {
   if (!lot) return <><PageHeader title="My fees" /><Empty title="No lot linked to your account">Ask your secretary to link your portal access to your lot.</Empty></>;
   const mine = oc.levies.filter((l) => l.lotId === lot.id && !l.voided).map((l) => ({ ...l, st: levyStatus(oc, l, today) })).sort((a, c) => (a.dueDate < c.dueDate ? 1 : -1));
   const bal = lotBalance(oc, lot.id, today);
-  const issuedOwing = mine.filter((l) => l.st.owingCents > 0 && l.issueDate <= today);
   return (
     <>
       <PageHeader title="My fees" sub={<>Fees for {lotLabel(oc, lot.id)} are shared by lot liability ({lot.liability} of {sum(oc.lots, (l) => Number(l.liability))}) <Ref>s 28</Ref>.</>} />
@@ -345,10 +438,10 @@ function OwnerLevies() {
           </ul>
         ) : <p>The OC's bank details have not been entered yet — ask your secretary.</p>}
       </Card>
-      <Card title="My fee instalments" action={issuedOwing.length > 0 && <Button size="sm" onClick={() => openDocument(docs.feeNotice(oc, lot.id, issuedOwing.map((l) => l.id)))}>Download fee notice</Button>} pad={false}>
+      <Card title="My fee instalments" action={mine.length > 0 && <Button size="sm" onClick={() => openDocument(docs.statementOfAccount(oc, lot.id, { date: today }), `statement-lot-${lot.number}`)}>Download statement</Button>} pad={false}>
         <Table rows={mine} empty={<Empty title="No fees yet">Fees appear here once the OC has approved its budget and raised fees.</Empty>} cols={[
           { h: 'Description', r: (l) => l.description },
-          { h: 'Due', r: (l) => <D d={l.dueDate} /> },
+          { h: 'Due', r: (l) => (effectiveDueDate(l) ? <D d={effectiveDueDate(l)} /> : <span className="muted small">After fee notice</span>) },
           { h: 'Amount', n: true, r: (l) => <Money cents={l.amountCents} /> },
           { h: 'Owing', n: true, r: (l) => <Money cents={l.st.owingCents} /> },
           { h: 'Status', r: (l) => <Badge status={l.st.stage}>{l.st.label}</Badge> },
@@ -367,11 +460,12 @@ export function MoneyPage() {
   return (
     <>
       <PageHeader title="Money" sub={<>Budget, cash book and financial statements <Ref>s 23, s 33, s 34</Ref></>} />
-      <Tabs value={tab} onChange={setTab} tabs={[['budget', 'Budget'], ['cashbook', 'Cash book'], ['statements', 'Financial statements'], ...(oc.profile.gstRegistered ? [['gst', 'GST']] : [])]} />
+      <Tabs value={tab} onChange={setTab} tabs={[['budget', 'Budget'], ['cashbook', 'Cash book'], ['statements', 'Financial statements'], ...(oc.profile.gstRegistered ? [['gst', 'GST']] : []), ['tax', 'Tax summary']]} />
       {tab === 'budget' && <BudgetTab />}
       {tab === 'cashbook' && <CashbookTab />}
       {tab === 'statements' && <StatementsTab />}
       {tab === 'gst' && <GstTab />}
+      {tab === 'tax' && <TaxTab />}
     </>
   );
 }
@@ -463,17 +557,21 @@ function CashbookTab() {
   const [range, setRange] = useState('fy');
   const rows = [...oc.transactions].filter((t) => range === 'all' || (t.date >= fy.start && t.date <= fy.end)).sort((a, b) => (a.date < b.date ? 1 : -1));
   const bal = fundBalances(oc, today);
+  const rec = reconciliationStatus(oc, today);
+  const [recon, setRecon] = useState(false);
   return (
     <>
       <div className="stats">
         <Stat label="Administrative fund" value={fmtMoney(bal.admin)} />
         <Stat label="Maintenance fund" value={fmtMoney(bal.maintenance)} />
         <Stat label="Total cash" value={fmtMoney(bal.total)} sub="Should match your bank statement" />
+        <Stat label="Last bank check" value={rec.last ? <D d={rec.last.date} /> : 'Never'} sub={rec.last ? (rec.last.diffCents ? `Difference ${fmtMoney(rec.last.diffCents)}` : 'Agreed with the bank') : 'Reconcile at least quarterly'} tone={!rec.last || rec.daysSince > 92 ? 'amber' : rec.last.diffCents ? 'amber' : 'green'} />
       </div>
       <div className="row between wrap">
         <select className="inp inp-sm" value={range} onChange={(e) => setRange(e.target.value)} aria-label="Range"><option value="fy">FY {fy.label}</option><option value="all">All entries</option></select>
         <div className="row">
           <Button onClick={() => downloadCsv(`cashbook-${oc.profile.planNumber || 'oc'}.csv`, [['Date', 'Type', 'Fund', 'Category', 'Payee', 'Description', 'Amount', 'GST', 'Invoice', 'Approval'], ...rows.map((t) => [t.date, t.type, t.fund, t.category, t.payee, t.description, (t.amountCents / 100).toFixed(2), (t.gstCents / 100).toFixed(2), t.invoiceNo || '', t.approval || ''])])}>Export CSV</Button>
+          {isAdmin(role) && <Button onClick={() => setRecon(true)}>Reconcile with bank…</Button>}
           {isAdmin(role) && <><Button onClick={() => setAdd('income')}>+ Income</Button><Button kind="primary" onClick={() => setAdd('expense')}>+ Expense</Button></>}
         </div>
       </div>
@@ -489,6 +587,58 @@ function CashbookTab() {
         ]} />
       </Card>
       {add && <TxModal type={add} onClose={() => setAdd(null)} />}
+      {recon && <ReconcileModal onClose={() => setRecon(false)} />}
+    </>
+  );
+}
+
+function ReconcileModal({ onClose }) {
+  const { oc, run, today } = useOc();
+  const [f, setF] = useState({ date: today, bankBalance: '', note: '' });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  const book = fundBalances(oc, f.date || today).total;
+  let diff = null;
+  try { diff = f.bankBalance.trim() ? Math.round(Number(f.bankBalance.replace(/[$,\s]/g, '')) * 100) - book : null; } catch { diff = null; }
+  return (
+    <FormModal title="Reconcile with the bank statement" onClose={onClose} submitLabel="Record reconciliation" onSubmit={() => run('recordReconciliation', f)}>
+      <p className="field-wide">Enter the closing balance shown on the OC's bank statement. The cash book (all funds) should show the same amount on that date.</p>
+      <Field label="Statement date"><Input type="date" value={f.date} onChange={s('date')} /></Field>
+      <Field label="Bank statement closing balance ($)"><Input value={f.bankBalance} onChange={s('bankBalance')} inputMode="decimal" /></Field>
+      <p className="field-wide">Cash book on that date: <strong>{fmtMoney(book)}</strong>{diff !== null && !Number.isNaN(diff) && <> · {diff === 0 ? <span className="ok">agrees ✓</span> : <span className="red">difference {fmtMoney(diff)}</span>}</>}</p>
+      {diff !== 0 && diff !== null && <Field label="Explain the difference" wide hint="e.g. a cheque not yet presented, bank fees not yet entered"><Textarea value={f.note} onChange={s('note')} rows={2} /></Field>}
+    </FormModal>
+  );
+}
+
+function TaxTab() {
+  const { oc, today } = useOc();
+  const [fyLabel, setFy] = useState(currentFy(oc, today).label);
+  const fys = [...new Set([currentFy(oc, today).label, ...oc.budgets.map((b) => b.fy)])].sort().reverse();
+  // The FY starting in the label's first year: the day after that year's FY end date.
+  const period = financialYear(fyLabel.includes('-') ? addDays(`${fyLabel.slice(0, 4)}-${oc.settings.fyEnd}`, 1) : `${fyLabel}-01-01`, oc.settings.fyEnd);
+  const t = taxSummary(oc, period);
+  const rows = (list) => (list.length ? list.map((r) => <li key={r.category} className="row between"><span>{r.category}</span><Money cents={r.amountCents} /></li>) : <li className="muted">None</li>);
+  return (
+    <>
+      <div className="row between wrap"><p className="muted small">A summary for your treasurer or accountant — general information, not tax advice.</p>
+        <select className="inp inp-sm" value={fyLabel} onChange={(e) => setFy(e.target.value)} aria-label="Financial year">{fys.map((f) => <option key={f} value={f}>FY {f}</option>)}</select></div>
+      <div className="stats">
+        <Stat label="Member income (mutual)" value={fmtMoney(t.mutualCents)} sub="Fees and levies — generally not taxable" />
+        <Stat label="Outside income" value={fmtMoney(t.nonMutualCents)} sub="e.g. bank interest — generally taxable" tone={t.nonMutualCents ? 'amber' : undefined} />
+        <Stat label="Income to check" value={fmtMoney(t.checkCents)} sub="Ask your accountant how to treat it" />
+        <Stat label="GST turnover" value={fmtMoney(t.gst.turnoverCents)} sub={t.gst.registered ? 'Registered for GST' : `Registration needed from ${fmtMoney(t.gst.thresholdCents)}`} tone={t.gst.near ? 'amber' : undefined} />
+      </div>
+      <div className="grid2">
+        <Card title="Outside (non-mutual) income"><ul className="facts">{rows(t.nonMutual)}</ul></Card>
+        <Card title="Income to check"><ul className="facts">{rows(t.check)}</ul></Card>
+      </div>
+      <Card title="What this means">
+        <ul className="facts">
+          <li>An owners corporation is generally taxed like a company, but money from its own members (fees and levies) is usually <strong>mutual income</strong> and not taxable.</li>
+          <li>Income from outsiders — most commonly <strong>interest on the OC's bank account</strong> — is usually taxable. If the OC has taxable income it may need to lodge a tax return, or a non-lodgment advice; check with your accountant or the ATO.</li>
+          <li>{t.gst.registered ? 'The OC is registered for GST: lodge activity statements as required (see the GST tab).' : t.gst.near ? <strong>GST turnover is approaching the registration threshold — talk to your accountant.</strong> : 'Below the GST registration threshold — registration is optional.'}</li>
+        </ul>
+      </Card>
     </>
   );
 }
@@ -550,6 +700,7 @@ function StatementsTab() {
         <Stat label="Total income" value={fmtMoney(fs.totals.incomeCents)} />
         <Stat label="Total expenditure" value={fmtMoney(fs.totals.expenseCents)} />
         <Stat label="Fees receivable at year end" value={fmtMoney(fs.receivablesCents)} />
+        {fs.prepaidCents > 0 && <Stat label="Fees paid in advance" value={fmtMoney(fs.prepaidCents)} sub="Held for owners — a liability" />}
         <Stat label="Reconciles" value={fs.reconciles ? 'Yes' : 'No'} tone={fs.reconciles ? 'green' : 'red'} />
       </div>
       {ob && (
