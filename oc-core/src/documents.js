@@ -10,8 +10,8 @@
 import { escapeHtml as h, fmtMoney, fmtDate, sum, todayIso, addDays, addBusinessDays } from './util.js';
 import { ACT, REGS, STATUTORY, CERT_FEES, feeCapCents } from './law.js';
 import { lotById, lotLabel, ownerNames, totals, tierOf, currentInsurance, budgetFor, budgetTotals, lastAgm, currentFy } from './model.js';
-import { levyStatus, outstandingCents, lotBalance, interestCents, planLevyRun, feesPaidUpTo } from './levies.js';
-import { REG16, MODEL_RULES, SCHEDULE_3, SCHEDULE_3_CLOSING } from './forms.js';
+import { levyStatus, outstandingCents, lotBalance, interestCents, planLevyRun, feesPaidUpTo, effectiveDueDate, feeNoticeOf, lotCreditCents } from './levies.js';
+import { REG16, MODEL_RULES, SCHEDULE_3, SCHEDULE_3_CLOSING, SCHEDULE_1 } from './forms.js';
 import { financialStatement, fundBalances } from './finance.js';
 import { financialYear } from './util.js';
 import { thresholds } from './voting.js';
@@ -174,16 +174,22 @@ export function feeNotice(oc, lotId, levyIds, { date = todayIso(), includeArrear
   const levies = oc.levies.filter((l) => levyIds.includes(l.id) && l.lotId === lotId).sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1));
   // The approved form's table covers "fee/charge/interest/arrears": earlier fees still unpaid
   // are shown as arrears, with any interest accrued, so the total is what the owner owes.
+  // Arrears: fees already given a fee notice whose due date has passed (and interest charges).
   const arrears = includeArrears
-    ? oc.levies.filter((l) => l.lotId === lotId && !l.voided && !levyIds.includes(l.id) && outstandingCents(l) > 0 && l.issueDate <= date && l.dueDate < date)
-      .sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1))
+    ? oc.levies.filter((l) => {
+      if (l.lotId !== lotId || l.voided || levyIds.includes(l.id) || outstandingCents(l) <= 0 || l.issueDate > date) return false;
+      const due = effectiveDueDate(l);
+      return due && due < date;
+    }).sort((a, b) => (effectiveDueDate(a) < effectiveDueDate(b) ? -1 : 1))
     : [];
   const interest = includeArrears ? sum(oc.levies.filter((l) => l.lotId === lotId && !l.voided), (l) => interestCents(oc, l, date)) : 0;
-  // s 31 / approved form: the first due date must be at least 28 days after the notice.
+  // s 31 / approved form: a fee given its first notice is due at least 28 days after the notice.
+  // A fee that already had a fee notice keeps the due date that notice gave it.
   const earliest = addDays(date, STATUTORY.feeNoticePayDays);
+  const dueFor = (l) => (feeNoticeOf(l) ? effectiveDueDate(l) : l.dueDate < earliest ? earliest : l.dueDate);
   const rows = [
-    ...arrears.map((l) => ({ dueDate: l.dueDate, description: `Arrears — ${l.description}`, period: l.period, cents: outstandingCents(l) })),
-    ...levies.map((l) => ({ dueDate: l.dueDate < earliest ? earliest : l.dueDate, description: l.description, period: l.period, cents: outstandingCents(l) })),
+    ...arrears.map((l) => ({ dueDate: effectiveDueDate(l), description: `Arrears — ${l.description}`, period: l.period, cents: outstandingCents(l) })),
+    ...levies.map((l) => ({ dueDate: dueFor(l), description: l.description, period: l.period, cents: outstandingCents(l) })),
     ...(interest > 0 ? [{ dueDate: date, description: `Interest on overdue fees to ${fmtDate(date)}`, cents: interest }] : []),
   ];
   const feesCents = sum(rows.slice(0, levies.length + arrears.length), (r) => r.cents);
@@ -218,7 +224,7 @@ export function finalNotice(oc, lotId, levyIds, { date = todayIso() } = {}) {
   const interest = sum(levies, (l) => interestCents(oc, l, date));
   const pi = oc.settings.penaltyInterest || {};
   const rate = pi.enabled ? Math.min(pi.rate, STATUTORY.penaltyInterestMaxRate) : 0;
-  const daily = Math.round((principal * rate) / 36500);
+  const daily = Math.round((sum(levies.filter((l) => !l.interest), outstandingCents) * rate) / 36500);
   const ref = `LOT${lot.number}`;
   const interestRow = interest > 0 ? [{ dueDate: date, description: `Interest on overdue fees to ${fmtDate(date)} (${rate}% p.a.)`, _cents: interest }] : [];
   const body = `${formHead(oc, 'Owners corporation final fee notice', `${ACT} Section 32, Owners Corporations Regulations 2018 and Owners Corporation Rules`, date)}
@@ -227,7 +233,7 @@ export function finalNotice(oc, lotId, levyIds, { date = todayIso() } = {}) {
   ${toBlock(oc, lot)}
   <h2>Our records show the following fees/charges/interest have not been paid</h2>
   <p>All amounts listed include GST unless otherwise specified</p>
-  ${feeTable([...levies, ...interestRow], (l) => (l._cents ?? outstandingCents(l)), principal + interest)}
+  ${feeTable([...levies.map((l) => ({ ...l, dueDate: effectiveDueDate(l) || l.dueDate })), ...interestRow], (l) => (l._cents ?? outstandingCents(l)), principal + interest)}
   <p><strong>You must pay the overdue fees, charges and interest immediately</strong></p>
   <p><strong>If payment is not received within 28 days after the date this final notice is given,</strong> the owners corporation intends to take action under Part 11 of the <em>${ACT}</em> to recover the amount due. This includes applying to the Victorian Civil and Administrative Tribunal (VCAT) seeking an order requiring you to pay.</p>
   <table>${row('Interest will accrue on overdue fees/charges and interest by', `${fmtMoney(daily)} per day until paid.`)}</table>
@@ -235,6 +241,54 @@ export function finalNotice(oc, lotId, levyIds, { date = todayIso() } = {}) {
   ${payment(oc, ref)}
   ${feeInfo()}`;
   return page(`Owners corporation final fee notice — Lot ${lot.number}`, body, oc, { form: true });
+}
+
+// ------------------------------------------------------------ statement of account (owner view)
+
+/**
+ * A running statement of a lot's fees, charges, payments and credits. It is not a fee
+ * notice (s 31) and does not change any due date — it shows what the OC has recorded.
+ */
+export function statementOfAccount(oc, lotId, { date = todayIso() } = {}) {
+  const lot = lotById(oc, lotId);
+  const levies = oc.levies.filter((l) => l.lotId === lotId && !l.voided && l.issueDate <= date);
+  const entries = [];
+  for (const l of levies) {
+    const due = effectiveDueDate(l);
+    entries.push({ date: l.issueDate, kind: 0, text: l.description, sub: due ? `Due ${fmtDate(due)}` : 'Fee notice not yet given', debit: l.amountCents });
+    for (const p of (l.payments || []).filter((x) => x.date <= date)) {
+      entries.push({ date: p.date, kind: 1, text: p.method === 'credit' ? 'Credit applied' : `Payment received${p.method ? ` (${p.method})` : ''}`, sub: p.ref || '', credit: p.amountCents });
+    }
+  }
+  for (const c of (oc.credits || []).filter((x) => x.lotId === lotId && x.date <= date)) {
+    entries.push({ date: c.date, kind: 1, text: 'Paid in advance (held as credit)', sub: c.ref || '', credit: c.amountCents });
+    for (const a of c.applied || []) entries.push({ date: a.at, kind: 2, text: 'Credit applied (see payment above)', sub: '', debit: a.amountCents });
+    for (const r of c.refunded || []) entries.push({ date: r.at, kind: 2, text: 'Credit refunded', sub: '', debit: r.amountCents });
+  }
+  entries.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.kind - b.kind));
+  let bal = 0;
+  const rowsHtml = entries.map((e) => {
+    bal += (e.debit || 0) - (e.credit || 0);
+    return `<tr><td>${fmtDate(e.date)}</td><td>${h(e.text)}${e.sub ? `<div class="small muted">${h(e.sub)}</div>` : ''}</td><td class="n">${e.debit ? fmtMoney(e.debit) : ''}</td><td class="n">${e.credit ? fmtMoney(e.credit) : ''}</td><td class="n">${fmtMoney(bal)}</td></tr>`;
+  }).join('');
+  const interest = sum(levies, (l) => interestCents(oc, l, date));
+  const credit = lotCreditCents(oc, lotId);
+  const overdue = sum(levies.filter((l) => ['overdue', 'final_notice', 'vcat_eligible'].includes(levyStatus(oc, l, date).stage)), outstandingCents);
+  const ref = `LOT${lot.number}`;
+  const body = `${letterhead(oc, 'Statement of account', `As at<br><strong>${fmtDate(date)}</strong>`)}
+  <table>${row('Lot', h(lotLabel(oc, lotId)))}${row('Owner/s', h(ownerNames(lot)))}${row('Payment reference', h(ref))}</table>
+  <table><thead><tr><th>Date</th><th>Details</th><th class="n">Charged</th><th class="n">Paid</th><th class="n">Balance</th></tr></thead><tbody>
+  ${rowsHtml || '<tr><td colspan="5">No fees or payments recorded yet.</td></tr>'}
+  </tbody></table>
+  <table>
+  ${row('Balance (negative = in credit)', fmtMoney(bal))}
+  ${row('Of which overdue', fmtMoney(overdue))}
+  ${interest > 0 ? row('Interest accrued on overdue fees, not yet charged (s 29)', fmtMoney(interest)) : ''}
+  ${credit > 0 ? row('Unapplied credit held', fmtMoney(credit)) : ''}
+  </table>
+  <p class="small muted">This statement is not a fee notice under s 31 of the ${ACT}. Due dates are those set by the fee notices the owners corporation has given. Fees shown as “fee notice not yet given” are not yet payable.</p>
+  ${payment(oc, ref)}`;
+  return page(`Statement of account — Lot ${lot.number}`, body, oc);
 }
 
 // ------------------------------------------------------------ meeting notice (s 72 / s 76)
@@ -262,7 +316,7 @@ export function meetingNotice(oc, meetingId) {
   ${motions.filter((x) => x.type === 'ordinary').length ? `<h2>Ordinary resolutions</h2>${motions.filter((x) => x.type === 'ordinary').map((x) => `<p><strong>${h(x.title)}.</strong> ${h(x.text)}</p>`).join('')}` : ''}
   <h2>Quorum and voting</h2>
   <p>This owners corporation has ${oc.lots.length} lots. A quorum is ${th.quorumLots} lots (or 50% of lot entitlement) (s 77). Each lot has one vote (s 87). A special resolution needs ${th.specialLots} of ${oc.lots.length} lots in favour (${th.specialMeansUnanimous ? 's 7A(2) — for a two-lot OC a special resolution is unanimous' : 's 96'}). An owner in arrears may not vote on ordinary resolutions unless paid in cash, or otherwise at least 4 business days before the meeting (s 89B). If there is no quorum the meeting may proceed but resolutions are interim (s 78).</p>
-  <p><strong>You have the right to appoint a proxy</strong> to attend and vote on your behalf (s 89C). The proxy must be an individual, in the prescribed form, and delivered to the secretary <strong>before</strong> the meeting — it takes effect from the first meeting after delivery and lapses after 12 months. In an OC of 20 or fewer lots, a person may hold a proxy for only one other lot owner (s 89D).</p>
+  <p><strong>You have the right to appoint a proxy</strong> to attend and vote on your behalf (s 89C). The proxy must be an individual and use the prescribed form (Schedule 1, attached). A proxy takes effect from the first meeting held <strong>after</strong> it is delivered to the secretary (s 89C(4)) — so deliver it before the day of this meeting. It lapses after the date stated, and no later than 12 months after it is given. ${oc.lots.filter((l) => l.occupiable !== false).length <= 20 ? 'In an OC of 20 or fewer occupiable lots, a person may hold a proxy for only one other lot owner, unless they are a family member (s 89D).' : 'In an OC of more than 20 occupiable lots, a person may not hold proxies for more than 5% of the lots (s 89D).'}</p>
   ${m.type === 'AGM' ? `<h2>Insurance held (s 71(2)(c))</h2><p>${ins.length ? ins.map((p) => `${h(p.insurer)} policy ${h(p.policyNo)} — ${h(p.kind.replace('_', ' '))}, ${fmtMoney(p.sumInsuredCents)}, to ${fmtDate(p.to)}`).join('<br>') : 'No current insurance is recorded.'}</p>
   <h2>Attachment A — Financial statements FY ${h(prevFy.label)} (s 72(2)(d))</h2>${statementTables(oc, prevFy)}
   <h2>Attachment B — Proposed annual budget (s 72(2)(e))</h2>${budget ? budgetTable(oc, budget) : '<p class="warn box">No proposed budget has been prepared.</p>'}
@@ -271,8 +325,7 @@ export function meetingNotice(oc, meetingId) {
     ${valuations.map((v) => `<p><strong>Valuer’s report (s 65(3)):</strong> ${h(v.valuer)}, ${fmtDate(v.date)} — replacement value ${fmtMoney(v.amountCents)}.</p>`).join('')}
     ${waivers.length ? `<p><strong>Interest waiver decisions (s 29(4)):</strong></p><ul>${waivers.map((l) => `<li>${h(lotLabel(oc, l.lotId))}: ${l.interestWaiver.decision === 'waive' ? 'waived' : 'not waived'} — ${h(l.interestWaiver.reason)}</li>`).join('')}</ul>` : ''}
     ${disputes.length ? `<p><strong>Disputes dealt with under Part 10 (s 159):</strong> ${disputes.length} matter(s); ${disputes.filter((d) => d.stage === 'resolved').length} resolved.</p>` : ''}` : ''}` : ''}
-  <h2>Proxy form (use the prescribed form — Owners Corporations Regulations 2018)</h2>
-  <div class="box">I/We, ______________________, owner(s) of Lot ____, appoint ______________________ (an individual) as my/our proxy to attend and vote on my/our behalf at meetings of the owners corporation. This authorisation lapses 12 months after it is given unless an earlier date is stated: __________.<br><br>Signed: ______________________ Date: __________<br><span class="small muted">Deliver to the secretary before the meeting.</span></div>
+  ${m.type !== 'Committee' ? proxyFormHtml(oc, { meetingDate: m.date }) : ''}
   <div class="sig"><div>Secretary / person convening the meeting</div><div>Date</div></div>`;
   return page(`${m.type} notice ${m.date}`, body, oc);
 }
@@ -299,16 +352,49 @@ export function minutesDoc(oc, meetingId) {
 
 // ------------------------------------------------------------ ballot paper (s 85)
 
+/** Schedule 1 proxy form (reg 8), verbatim, with the plan number and date filled in. */
+export function proxyFormHtml(oc, { meetingDate = '', ballotDate = '' } = {}) {
+  const f = SCHEDULE_1;
+  const fill = (t) => h(t)
+    .replace('{plan}', h(oc.profile.planNumber || '__________'))
+    .replace('{meetingDate}', meetingDate ? fmtDate(meetingDate) : '___/___/___')
+    .replace('{ballotDate}', ballotDate ? fmtDate(ballotDate) : '___/___/___');
+  const line = '<span style="display:inline-block;min-width:260px;border-bottom:1px solid #111">&nbsp;</span>';
+  return `<div style="page-break-before:always"></div>
+  <h2>${h(f.title)} <span class="small muted">(Owners Corporations Regulations 2018, regulation 8)</span></h2>
+  <div class="box">
+  <p style="text-align:center"><strong>${fill(f.heading)}</strong></p>
+  <p>${h(f.under)}</p>
+  <p>I/We ${line}</p><p>of (address) ${line}</p><p>being the owner/s of lot/s ${line} authorise</p>
+  <p>${line}</p><p>of ${line}</p><p>as *my/*our proxy</p>
+  <p><strong>A</strong>&nbsp;&nbsp;&nbsp;${fill(f.partA[0])}</p><p>OR</p>
+  <p>${fill(f.partA[1])}</p><p>OR</p>
+  <p>${fill(f.partA[2])}</p><p>OR</p>
+  <p>${fill(f.partA[3])}</p>
+  <p><em>${h(f.instructions)}</em></p><p>${line}<br>${line}</p>
+  <p><strong>B</strong>&nbsp;&nbsp;&nbsp;${h(f.partB)}</p>
+  <p>DATED ${line}</p>
+  <p>Signed (by member/s giving proxy) ${line}</p>
+  <p>Print Name ${line}</p>
+  <p>${h(f.confirm)}</p>
+  <p><strong>Notes</strong></p>
+  <ol>${f.notes.map((n) => `<li>${h(n)}</li>`).join('')}</ol>
+  <p class="small">${h(f.deleteNote)}</p>
+  </div>
+  <p class="small muted">Deliver the completed form to the secretary. A proxy takes effect from the first meeting held after it is delivered (s 89C(4)); for a ballot, deliver it before the ballot closes.</p>`;
+}
+
 export function ballotDoc(oc, motionId) {
   const mo = oc.motions.find((x) => x.id === motionId);
   const body = `${letterhead(oc, 'Notice of Ballot', `Notice date<br><strong>${fmtDate(mo.ballot.noticeDate)}</strong>`)}
   <p>A ballot of lot owners is being held on the motion below. <strong>Closing date: ${fmtDate(mo.ballot.closingDate)}</strong>.${mo.ballot.urgent ? ' (Urgent matter — shortened closing date, s 85(2)(a)(ii).)' : ''}</p>
   <div class="box"><strong>${mo.type[0].toUpperCase() + mo.type.slice(1)} resolution: ${h(mo.title)}</strong><p>${h(mo.text).replace(/\n/g, '<br>')}</p></div>
   <p>${mo.type === 'ordinary' ? 'Passed by a majority of votes returned, provided at least a quorum of votes is returned (s 86).' : mo.type === 'special' ? 'Requires 75% of the total lot entitlement in favour (s 96(a)).' : 'Requires every lot in favour (s 95).'}</p>
-  <p><strong>You have the right to appoint a proxy.</strong> You can also vote in the portal.</p>
+  <p><strong>You have the right to appoint a proxy</strong> using the prescribed form below (s 89C). You can also vote in the portal.</p>
   <table><thead><tr><th>Lot</th><th>Owner</th><th>For</th><th>Against</th><th>Abstain</th></tr></thead><tbody>
   ${oc.lots.map((l) => `<tr><td>${h(l.number)}</td><td>${h(ownerNames(l))}</td><td>☐</td><td>☐</td><td>☐</td></tr>`).join('')}</tbody></table>
-  <div class="sig"><div>Signature of lot owner / proxy</div><div>Date</div></div>`;
+  <div class="sig"><div>Signature of lot owner / proxy</div><div>Date</div></div>
+  ${proxyFormHtml(oc, { ballotDate: mo.ballot.closingDate })}`;
   return page(`Ballot — ${mo.title}`, body, oc);
 }
 
@@ -368,14 +454,19 @@ export function certificateDoc(oc, certId, { today = todayIso() } = {}) {
   const serviceAgreements = contracts.filter((x) => x.servicesToOwners);
   const yearAgo = addDays(at, -365);
   const notices = oc.ordersNotices.filter((n) => n.date >= yearAgo && !['closed', 'satisfied', 'complied'].includes(String(n.status).toLowerCase()));
-  const proceedings = oc.disputes.filter((d) => d.stage === 'vcat');
+  const recoveryLots = [...new Set(oc.levies.filter((l) => !l.voided && l.recovery && l.recovery.at <= at && outstandingCents(l) > 0).map((l) => l.lotId))];
+  const proceedings = [
+    ...oc.disputes.filter((d) => d.stage === 'vcat'),
+    ...recoveryLots.map((id) => ({ kind: 'fees', lotId: id })),
+  ];
   const likely = [
-    ...oc.disputes.filter((d) => ['final_notice', 'final_decision'].includes(d.stage) || (d.stage === 'decision' && d.events.at(-1)?.decision === 'vcat')).map(() => 'a breach matter that may lead to an application to VCAT (Part 10)'),
-    ...[...new Set(oc.levies.filter((l) => !l.voided && levyStatus(oc, l, at).stage === 'vcat_eligible').map((l) => l.lotId))].map((id) => (id === lot.id ? 'recovery of unpaid fees for this lot through VCAT (s 32, Part 11)' : 'recovery of unpaid fees for another lot through VCAT (s 32, Part 11)')),
+    ...oc.disputes.filter((d) => ['notice_to_rectify', 'final_notice', 'final_decision'].includes(d.stage) || (d.stage === 'decision' && ['act', 'vcat'].includes(d.events.at(-1)?.decision))).map(() => 'a breach matter under Part 10 that may lead to an application to VCAT'),
+    ...[...new Set(oc.levies.filter((l) => !l.voided && !l.recovery && levyStatus(oc, l, at).stage === 'vcat_eligible').map((l) => l.lotId))].map((id) => (id === lot.id ? 'recovery of unpaid fees for this lot through VCAT (s 32, Part 11)' : 'recovery of unpaid fees for another lot through VCAT (s 32, Part 11)')),
   ];
   const chair = oc.officeHolders?.chairpersonLotId ? lotById(oc, oc.officeHolders.chairpersonLotId) : null;
   const agm = lastAgm(oc, addDays(at, 1));
   const recordedRules = [...(oc.rulesChanges || [])].filter((r) => r.status === 'recorded' && r.recordedAt <= at).sort((a, b) => (a.recordedAt < b.recordedAt ? 1 : -1))[0];
+  const rulesDoc = (oc.documents || []).filter((d) => /rule/i.test(`${d.category} ${d.title}`)).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
   const turn = CERT_FEES[c.turnaround] || CERT_FEES.standard;
   const certNo = `C-${String(c.id).slice(-6).toUpperCase()}`;
   const row2 = (k, v) => `<tr><td style="width:55%">${k}</td><td>${v}</td></tr>`;
@@ -489,7 +580,8 @@ export function certificateDoc(oc, certId, { today = todayIso() } = {}) {
 
   <div style="page-break-before:always"></div>
   <h1>Attachment A — Rules of the owners corporation</h1>
-  ${recordedRules ? `<p class="small muted">Consolidated rules as recorded on ${fmtDate(recordedRules.recordedAt)}${recordedRules.effectiveFrom ? `, in effect from ${fmtDate(recordedRules.effectiveFrom)}` : ''}. Where these rules do not deal with a matter, the model rules apply.</p><div>${h(recordedRules.consolidated).replace(/\n/g, '<br>')}</div>`
+  ${!recordedRules && oc.profile.rules === 'registered' ? `<div class="box warn"><strong>Registered rules apply to this owners corporation.</strong> Attach a copy of the consolidated rules recorded at Land Use Victoria${rulesDoc ? ` (on file: “${h(rulesDoc.title)}”)` : ''}. The model rules in Schedule 2 apply only to matters the registered rules do not deal with.</div>`
+    : recordedRules ? `<p class="small muted">Consolidated rules as recorded on ${fmtDate(recordedRules.recordedAt)}${recordedRules.effectiveFrom ? `, in effect from ${fmtDate(recordedRules.effectiveFrom)}` : ''}. Where these rules do not deal with a matter, the model rules apply.</p><div>${h(recordedRules.consolidated).replace(/\n/g, '<br>')}</div>`
     : `<p class="small muted">No rules have been recorded for this owners corporation, so the model rules in Schedule 2 of the Owners Corporations Regulations 2018 apply.</p>${MODEL_RULES.map(([k, t]) => (k === 'h' ? `<h2>${h(t)}</h2>` : k === 's' ? `<h3>${h(t)}</h3>` : `<p>${h(t)}</p>`)).join('')}`}
 
   <div style="page-break-before:always"></div>
@@ -525,6 +617,7 @@ export function financialStatementDoc(oc, fyPeriod) {
   <tr><th colspan="2">Expenditure</th></tr>${f.expenses.map((i) => `<tr><td>${h(i.category)}</td><td class="n">${fmtMoney(i.amountCents)}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">None</td></tr>'}
   <tr><td><strong>Total expenditure</strong></td><td class="n">${fmtMoney(f.expenseCents)}</td></tr>
   <tr><td>Surplus / (deficit)</td><td class="n">${fmtMoney(f.surplusCents)}</td></tr>
+  ${f.advanceCents ? `<tr><td>Fees received in advance (net movement, held for owners)</td><td class="n">${fmtMoney(f.advanceCents)}</td></tr>` : ''}
   <tr class="total"><td>Closing balance ${fmtDate(fs.fy.end)}</td><td class="n">${fmtMoney(f.closingCents)}</td></tr></tbody></table>`).join('');
   const cmp = fs.budget?.comparison?.length ? `<h2>Budget compared with actual expenditure</h2><table><thead><tr><th>Category</th><th class="n">Budget</th><th class="n">Actual</th><th class="n">Variance</th></tr></thead><tbody>
   ${fs.budget.comparison.map((r) => `<tr><td>${h(r.category)}</td><td class="n">${fmtMoney(r.budgetCents)}</td><td class="n">${fmtMoney(r.actualCents)}</td><td class="n">${fmtMoney(r.budgetCents - r.actualCents)}</td></tr>`).join('')}</tbody></table>` : '';
@@ -534,7 +627,8 @@ export function financialStatementDoc(oc, fyPeriod) {
   <h2>Statement of position at ${fmtDate(fs.fy.end)}</h2><table><tbody>
   <tr><td>Cash at bank (all funds)</td><td class="n">${fmtMoney(fs.totals.closingCents)}</td></tr>
   <tr><td>Fees receivable from lot owners</td><td class="n">${fmtMoney(fs.receivablesCents)}</td></tr>
-  <tr class="total"><td>Net assets of the owners corporation</td><td class="n">${fmtMoney(fs.totals.closingCents + fs.receivablesCents)}</td></tr></tbody></table>
+  ${fs.prepaidCents ? `<tr><td>Less: fees paid in advance by lot owners (liability)</td><td class="n">(${fmtMoney(fs.prepaidCents)})</td></tr>` : ''}
+  <tr class="total"><td>Net assets of the owners corporation</td><td class="n">${fmtMoney(fs.totals.closingCents + fs.receivablesCents - fs.prepaidCents)}</td></tr></tbody></table>
   ${cmp}
   <p class="small muted">${fs.transactionCount} cash book entries. Statement reconciles: ${fs.reconciles ? 'yes' : 'NO — check the cash book'}.</p>
   <div class="sig"><div>Treasurer / secretary</div><div>Date presented to the AGM</div></div>`;

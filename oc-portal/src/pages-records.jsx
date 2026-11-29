@@ -56,7 +56,7 @@ function LotModal({ lot, onClose }) {
     name: o.name || '', email: o.email || '', phone: o.phone || '', postalAddress: o.postalAddress || '',
     name2: o2.name || '', email2: o2.email || '', consent: Boolean(o.emailNotices), consent2: Boolean(o2.emailNotices),
     agentName: lot?.agent?.name || '', agentEmail: lot?.agent?.email || '', noticeDelivery: lot?.noticeDelivery || 'owner', occupancy: lot?.occupancy || 'owner',
-    sale: false, settlementDate: '', occupiable: lot ? lot.occupiable !== false : true,
+    sale: false, settlementDate: '', buyerConsent: false, occupiable: lot ? lot.occupiable !== false : true,
     opInsurer: lot?.ownPolicy?.insurer || '', opTo: lot?.ownPolicy?.to || '', opShared: Boolean(lot?.ownPolicy?.coversShared),
   });
   const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
@@ -64,7 +64,7 @@ function LotModal({ lot, onClose }) {
     id: lot?.id, number: f.number, unit: f.unit, entitlement: Number(f.entitlement), liability: Number(f.liability),
     owners: [{ name: f.name, email: f.email, phone: f.phone, postalAddress: f.postalAddress, emailNotices: f.consent }, ...(f.name2 || f.email2 ? [{ name: f.name2, email: f.email2, postalAddress: f.postalAddress, emailNotices: f.consent2 }] : [])],
     agent: f.agentName ? { name: f.agentName, email: f.agentEmail } : null, noticeDelivery: f.noticeDelivery, occupancy: f.occupancy, occupiable: f.occupiable,
-    ownershipChange: f.sale ? { settlementDate: f.settlementDate } : undefined,
+    ownershipChange: f.sale ? { settlementDate: f.settlementDate, consentConfirmed: f.buyerConsent } : undefined,
     ownPolicy: f.opInsurer || f.opTo ? { insurer: f.opInsurer, to: f.opTo || undefined, coversShared: f.opShared } : null,
   });
   return (
@@ -91,7 +91,11 @@ function LotModal({ lot, onClose }) {
       <Field label="Policy expiry"><Input type="date" value={f.opTo} onChange={s('opTo')} /></Field>
       <div className="field-wide"><Check checked={f.opShared} onChange={s('opShared')} label="Insurer confirmed it covers shared walls, driveways and any common property" /></div>
       {lot && <div className="field-wide"><Check checked={f.sale} onChange={s('sale')} label="This is a change of owner (sale) — keep the previous owner in the lot history" />
-        {f.sale && <Field label="Settlement date (from the Notice of Acquisition)"><Input type="date" value={f.settlementDate} onChange={s('settlementDate')} /></Field>}</div>}
+        {f.sale && <>
+          <Field label="Settlement date (from the Notice of Acquisition)"><Input type="date" value={f.settlementDate} onChange={s('settlementDate')} /></Field>
+          <Check checked={f.buyerConsent} onChange={s('buyerConsent')} label="The new owner has agreed in writing to receive notices by email" />
+          <p className="muted small">Enter the new owner's details above. Saving will remove the seller's portal access, end any office or proxy they held for this lot, and flag fees still owing — give the new owner a fee notice before any recovery step.</p>
+        </>}</div>}
     </FormModal>
   );
 }
@@ -144,7 +148,10 @@ export function InsurancePage() {
   const [val, setVal] = useState(null);
   const t5 = tierOf(oc) === 5;
   const b = currentInsurance(oc, 'building', today);
-  const pl = currentInsurance(oc, 'public_liability', today);
+  const plOwn = currentInsurance(oc, 'public_liability', today);
+  const bldPl = currentInsurance(oc, 'building', today);
+  // Public liability included in the building (strata) policy counts too.
+  const pl = plOwn || (bldPl?.publicLiabilityCents ? { ...bldPl, sumInsuredCents: bldPl.publicLiabilityCents } : null);
   const lastVal = [...oc.valuations].sort((a, c) => (a.date < c.date ? 1 : -1))[0];
   return (
     <>
@@ -324,7 +331,7 @@ function UpdateRepair({ w, mode, onClose }) {
 
 // ============================================================ Certificates (s 151)
 export function CertificatesPage() {
-  const { oc, role, run, today } = useOc();
+  const { oc, role, run, today, toast } = useOc();
   const [add, setAdd] = useState(false);
   const fu = oc.settings.feeUnit;
   return (
@@ -346,7 +353,11 @@ export function CertificatesPage() {
           { h: '', r: (c) => isAdmin(role) && <div className="row-actions">
             <Button size="sm" onClick={() => openDocument(docs.certificateDoc(oc, c.id, { today }))}>Certificate</Button>
             {!c.feePaidAt && <Button size="sm" onClick={() => run('updateCertificate', { id: c.id, feePaidAt: today })}>Fee paid</Button>}
-            {c.feePaidAt && !c.issuedAt && <Button size="sm" kind="primary" onClick={() => run('updateCertificate', { id: c.id, issue: true })}>Mark issued</Button>}
+            {c.feePaidAt && !c.issuedAt && <Button size="sm" kind="primary" onClick={async () => {
+              const needsRules = oc.profile.rules === 'registered' && !(oc.rulesChanges || []).some((r) => r.status === 'recorded');
+              if (needsRules && !(await confirmDialog('This OC has registered rules that are not recorded in the portal, so the certificate cannot print them. Confirm you are attaching a copy of the consolidated rules from Land Use Victoria.', { confirmLabel: 'Rules attached — issue' }))) return;
+              run('updateCertificate', { id: c.id, issue: true, rulesAttached: needsRules || undefined }).catch((e) => toast(e.message, 'err'));
+            }}>Mark issued</Button>}
           </div> },
         ]} />
       </Card>
@@ -492,7 +503,7 @@ function AdvanceModal({ d, onClose }) {
       </>}
       {f.stage === 'final_decision' && <Field label="Decision"><Select value={f.finalDecision} onChange={s('finalDecision')} options={[['vcat', 'Apply to VCAT'], ['no_further_action', 'Take no further action']]} /></Field>}
       {f.stage === 'final_decision' && <p className="field-wide muted small">Give notice of the decision to the person in breach and to the complainant (s 157(3)).</p>}
-      {f.stage === 'vcat' && <Field label="Resolution (optional)" wide><Select value={f.resolutionId} onChange={s('resolutionId')} options={resolutionOptions(resolutions, '— none —')} /></Field>}
+      {f.stage === 'vcat' && <Field label={tierOf(oc) === 5 ? 'Resolution (optional)' : 'Resolution authorising the application (s 18)'} hint={tierOf(oc) === 5 ? undefined : 'An ordinary “legal” resolution in force is needed before the OC starts a VCAT proceeding.'} wide><Select value={f.resolutionId} onChange={s('resolutionId')} options={resolutionOptions(tierOf(oc) === 5 ? resolutions : usableResolutions(oc, today, { purposes: ['legal'] }), tierOf(oc) === 5 ? '— none —' : '— select a resolution —')} /></Field>}
       <Field label={f.stage === 'no_action' ? 'Reasons' : 'Note'} wide><Textarea value={f.note} onChange={s('note')} rows={3} /></Field>
     </FormModal>
   );

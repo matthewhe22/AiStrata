@@ -18,6 +18,7 @@
 import { STATUTORY } from './law.js';
 import { addDays, sum, subBusinessDays } from './util.js';
 import { tierOf } from './model.js';
+import { effectiveDueDate } from './levies.js';
 
 const EPS = 1e-9;
 
@@ -62,7 +63,11 @@ export function thresholds(oc) {
 export function inArrearsForVote(oc, lotId, voteDate) {
   const cutoff = subBusinessDays(voteDate, STATUTORY.arrearsClearBusinessDays);
   for (const levy of oc.levies) {
-    if (levy.lotId !== lotId || levy.voided || levy.dueDate >= voteDate) continue;
+    if (levy.lotId !== lotId || levy.voided || levy.interest) continue;
+    // A fee is only "due and payable" once the date on its fee notice has passed (s 31): with
+    // no fee notice, or a notice still running, the owner is not in arrears for s 89B.
+    const due = effectiveDueDate(levy);
+    if (!due || due >= voteDate) continue;
     const counted = sum((levy.payments || []).filter((p) => (p.method === 'cash' ? p.date <= voteDate : p.date <= cutoff)), (p) => p.amountCents);
     if (counted < levy.amountCents) return true;
   }

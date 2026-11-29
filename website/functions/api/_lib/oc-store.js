@@ -278,6 +278,7 @@ export async function runAction(env, { user, oc, member }, { type, payload, vers
   }
 
   if (result.removed?.userId) await removeFromList(env, K_USEROCS + result.removed.userId, oc.id);
+  for (const uid of result.removedUserIds || []) await removeFromList(env, K_USEROCS + uid, oc.id);
   if (result.fileId) await kv(env).delete(`${K_FILE}${oc.id}:${result.fileId}`);
   return { oc: next, result };
 }

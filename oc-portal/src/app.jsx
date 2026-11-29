@@ -269,7 +269,7 @@ function Shell({ store, session, onSwitch, onSignOut }) {
     try {
       const out = await store.run(state.oc, type, payload);
       setState((s) => ({ ...s, oc: out.oc }));
-      if (out.result?.summary) toast(out.result.summary);
+      if (out.result?.summary) toast(out.result.warnings?.length ? `${out.result.summary}. ${out.result.warnings.join('. ')}.` : out.result.summary, out.result.warnings?.length ? 'warn' : 'ok');
       return out.result;
     } catch (err) {
       if (err.latest) setState((s) => ({ ...s, oc: err.latest }));

@@ -110,9 +110,9 @@ test('arrears ladder needs a recorded fee notice: fee notice → final notice (s
   assert.equal(q1.issueDate, '2026-06-03');
   assert.equal(q1.dueDate, '2026-07-01');
   assert.equal(oc.levyStatus(o, q1, '2026-06-02').stage, 'scheduled');
-  // No fee notice recorded: overdue, but no final notice and no interest.
+  // No fee notice recorded: not legally overdue — no final notice and no interest (s 31).
   const noNotice = oc.levyStatus(o, q1, '2026-08-01');
-  assert.equal(noNotice.stage, 'overdue');
+  assert.equal(noNotice.stage, 'due');
   assert.equal(noNotice.finalNoticeAvailable, false);
   assert.equal(noNotice.needsFeeNotice, true);
   assert.throws(() => t.run('recordNotice', { type: 'final', levyIds: [q1.id] }, admin('2026-08-01')), /s 32/);
@@ -214,6 +214,9 @@ test('s 89B: owners in arrears cannot vote on ordinary resolutions; payments cou
   const b = approvedBudget(t);
   t.run('raiseFees', { budgetId: b }, admin('2026-06-01'));
   const lot3 = t.get().levies.filter((l) => l.lotId === t.ids[2] && l.period.index === 1);
+  // Without a fee notice the fees are not due and payable, so no loss of vote.
+  assert.equal(oc.inArrearsForVote(t.get(), t.ids[2], '2026-08-03'), false);
+  t.run('recordNotice', { type: 'fee', levyIds: lot3.map((l) => l.id), date: '2026-06-03' }, admin('2026-06-03'));
   // Vote on Monday 3 Aug 2026; payment on Wed 29 Jul is only 3 business days before.
   for (const l of lot3) t.run('recordPayment', { levyId: l.id, amount: (l.amountCents / 100).toFixed(2), date: '2026-07-29' }, admin('2026-07-29'));
   assert.equal(oc.inArrearsForVote(t.get(), t.ids[2], '2026-08-03'), true);
@@ -519,7 +522,11 @@ test('Part 10: grievance first, reasons for no action, 28-day notices, final dec
   t.run('advanceDispute', { id, stage: 'final_decision', decision: 'vcat' }, admin('2026-03-11'));
   d = t.get().disputes.find((x) => x.id === id);
   assert.deepEqual(d.events.at(-1).notify, ['respondent', 'complainant']);
-  t.run('advanceDispute', { id, stage: 'vcat' }, admin('2026-03-12'));
+  // s 18: starting the VCAT proceeding needs a resolution.
+  assert.throws(() => t.run('advanceDispute', { id, stage: 'vcat' }, admin('2026-03-12')), /needs an OC resolution/);
+  const legal = passMotion(t, { title: 'Apply to VCAT about the breach', category: 'legal', meetingDate: '2026-03-11' });
+  t.run('advanceDispute', { id, stage: 'vcat', resolutionId: legal }, admin('2026-03-12'));
+  assert.equal(t.get().disputes.find((x) => x.id === id).events.at(-1).resolutionId, legal);
 
   const notice = oc.docs.disputeNotice(t.get(), id, 'notice_to_rectify', { date: '2026-01-12' });
   assert.match(notice, /<h1>Notice to rectify breach – owners corporations<\/h1>/);
@@ -781,3 +788,143 @@ test('insurance health check flags missing cover and owners’ own policies for 
   assert.ok(oc.buildObligations(two.get(), TODAY).some((o) => o.key === 'deadlock-guide'), 'two-lot OCs get deadlock guidance');
 });
 function lotLabel(t, id) { return oc.lotLabel(t.get(), id); }
+
+// ------------------------------------------------------------ batch 1: fee due dates & interest
+test('s 31: a late fee notice moves the due date to 28 days after it is given', () => {
+  const t = threeLotOc();
+  const b = approvedBudget(t);
+  t.run('raiseFees', { budgetId: b }, admin('2026-06-01'));
+  const q1 = t.get().levies.find((l) => l.lotId === t.ids[0] && l.fund === 'admin' && l.period.index === 1);
+  t.run('recordNotice', { type: 'fee', levyIds: [q1.id], date: '2026-07-10' }, admin('2026-07-10'));
+  let lev = t.get().levies.find((l) => l.id === q1.id);
+  assert.equal(oc.effectiveDueDate(lev), '2026-08-07');
+  assert.equal(lev.notices[0].dueDate, '2026-08-07');
+  assert.equal(oc.levyStatus(t.get(), lev, '2026-08-01').stage, 'due');
+  assert.equal(oc.levyStatus(t.get(), lev, '2026-08-08').stage, 'overdue');
+  assert.equal(oc.inArrearsForVote(t.get(), t.ids[0], '2026-08-05'), false);
+  // A second fee notice (a re-send) keeps the original due date.
+  t.run('recordNotice', { type: 'fee', levyIds: [q1.id], date: '2026-08-10' }, admin('2026-08-10'));
+  lev = t.get().levies.find((l) => l.id === q1.id);
+  assert.equal(oc.effectiveDueDate(lev), '2026-08-07');
+  assert.equal(lev.notices[1].dueDate, '2026-08-07');
+});
+
+test('s 29 interest accrues on the balance actually outstanding, is kept after payment and can be charged', () => {
+  const t = threeLotOc();
+  const b = approvedBudget(t);
+  t.get().settings.penaltyInterest = { enabled: true, rate: 10 };
+  t.run('raiseFees', { budgetId: b }, admin('2026-06-01'));
+  const q1 = t.get().levies.find((l) => l.lotId === t.ids[0] && l.fund === 'admin' && l.period.index === 1);
+  t.run('recordNotice', { type: 'fee', levyIds: [q1.id], date: '2026-06-03' }, admin('2026-06-03'));
+  const amt = q1.amountCents;
+  // Half paid 30 days after the due date (1 July), the rest 30 days later.
+  t.run('recordPayment', { levyId: q1.id, amount: (Math.floor(amt / 2) / 100).toFixed(2), date: '2026-07-31' }, admin('2026-07-31'));
+  let lev = t.get().levies.find((l) => l.id === q1.id);
+  const rest = oc.outstandingCents(lev);
+  t.run('recordPayment', { levyId: q1.id, amount: (rest / 100).toFixed(2), date: '2026-08-30' }, admin('2026-08-30'));
+  lev = t.get().levies.find((l) => l.id === q1.id);
+  const expected = Math.round((amt * 10 * 30) / 36500 + (rest * 10 * 30) / 36500);
+  assert.equal(oc.accruedInterestCents(t.get(), lev, '2026-09-30'), expected);
+  const st = oc.levyStatus(t.get(), lev, '2026-09-30');
+  assert.equal(st.stage, 'paid');
+  assert.equal(st.interestCents, expected);
+  t.run('chargeInterest', { levyId: q1.id }, admin('2026-09-30'));
+  const o = t.get();
+  const charge = o.levies.find((l) => l.interest && l.parentLevyId === q1.id);
+  assert.equal(charge.amountCents, expected);
+  assert.equal(oc.interestCents(o, o.levies.find((l) => l.id === q1.id), '2026-09-30'), 0);
+  assert.equal(oc.accruedInterestCents(o, charge, '2027-06-30'), 0); // no interest on interest
+  assert.throws(() => t.run('chargeInterest', { levyId: q1.id }, admin('2026-09-30')), /No uncharged interest/);
+  t.run('recordPayment', { levyId: charge.id, amount: (expected / 100).toFixed(2), date: '2026-09-30' }, admin('2026-09-30'));
+  assert.ok(t.get().transactions.some((x) => x.category === 'Interest on overdue fees' && x.amountCents === expected));
+});
+
+test('meetings: motions with no votes stay open, can be tallied later, and a meeting can be reopened', () => {
+  const t = threeLotOc();
+  const mtg = t.run('createMeeting', { type: 'SGM', date: '2026-12-20' }, admin('2026-11-20')).id;
+  const a = t.run('createMotion', { meetingId: mtg, type: 'ordinary', title: 'Paint fence', category: 'expenditure' }, admin('2026-11-20')).id;
+  const b = t.run('createMotion', { meetingId: mtg, type: 'ordinary', title: 'Fix gutter', category: 'expenditure' }, admin('2026-11-20')).id;
+  t.run('sendMeetingNotice', { id: mtg, date: '2026-11-26' }, admin('2026-11-26'));
+  t.run('castVote', { motionId: a, lotId: t.ids[0], vote: 'for' }, admin('2026-12-20'));
+  t.run('recordMeetingHeld', { id: mtg, attendance: t.ids.slice(0, 2).map((lotId) => ({ lotId, mode: 'person' })) }, admin('2026-12-20'));
+  let o = t.get();
+  assert.equal(o.motions.find((m) => m.id === a).status, 'passed');
+  assert.equal(o.motions.find((m) => m.id === b).status, 'open');
+  assert.throws(() => t.run('castVote', { motionId: b, lotId: t.ids[2], vote: 'for' }, admin('2026-12-21')), /not recorded as present/);
+  t.run('castVote', { motionId: b, lotId: t.ids[1], vote: 'against' }, admin('2026-12-21'));
+  t.run('tallyMeetingMotion', { motionId: b }, admin('2026-12-21'));
+  assert.equal(t.get().motions.find((m) => m.id === b).status, 'failed');
+  assert.throws(() => t.run('reopenMeeting', { id: mtg }, admin('2026-12-21')), /Say why/);
+  t.run('reopenMeeting', { id: mtg, reason: 'Lot 3 attendance was missed' }, admin('2026-12-21'));
+  o = t.get();
+  const m = o.meetings.find((x) => x.id === mtg);
+  assert.equal(m.status, 'notice_sent');
+  assert.equal(m.corrections.length, 1);
+  assert.ok(o.motions.filter((x) => x.meetingId === mtg).every((x) => x.status === 'open'));
+});
+
+test('s 18: VCAT fee recovery needs a resolution of the right type', () => {
+  const t = threeLotOc();
+  const b = approvedBudget(t);
+  t.run('raiseFees', { budgetId: b }, admin('2026-06-01'));
+  const q1 = t.get().levies.find((l) => l.lotId === t.ids[2] && l.fund === 'admin' && l.period.index === 1);
+  t.run('recordNotice', { type: 'fee', levyIds: [q1.id], date: '2026-06-03' }, admin('2026-06-03'));
+  t.run('recordNotice', { type: 'final', levyIds: [q1.id], date: '2026-07-05' }, admin('2026-07-05'));
+  assert.throws(() => t.run('recordRecoveryApplication', { lotId: t.ids[2] }, admin('2026-08-03')), /needs an OC resolution/);
+  const mo = passMotion(t, { title: 'Recover Lot 3 fees at VCAT', category: 'legal', meetingDate: '2026-08-10' });
+  t.run('recordRecoveryApplication', { lotId: t.ids[2], resolutionId: mo }, admin('2026-08-11'));
+  const lev = t.get().levies.find((l) => l.id === q1.id);
+  assert.equal(lev.recovery.resolutionId, mo);
+  assert.ok(!oc.buildObligations(t.get(), '2026-08-12').some((x) => x.title.startsWith('VCAT recovery available') && x.title.includes('Lot 3')));
+});
+
+test('sale handover: seller access, offices and proxies end; consent resets; arrears flagged', () => {
+  const t = threeLotOc();
+  const o0 = t.get();
+  o0.members.push({ id: 'mem_s', label: 'Seller', userId: 'u-seller', role: 'owner', lotId: t.ids[1] });
+  o0.officeHolders.secretaryLotId = t.ids[1];
+  t.run('registerProxy', { lotId: t.ids[1], proxyName: 'Pat Proxy', givenAt: '2026-11-01', deliveredAt: '2026-11-02', formConfirmed: true }, admin('2026-11-02'));
+  const lot = t.get().lots.find((l) => l.id === t.ids[1]);
+  const r = t.run('upsertLot', { id: lot.id, number: lot.number, entitlement: lot.entitlement, liability: lot.liability,
+    owners: [{ name: 'New Buyer', email: 'buyer@example.com', emailNotices: true, postalAddress: 'y' }], ownershipChange: { settlementDate: '2026-11-20' } });
+  const o = t.get();
+  assert.deepEqual(r.removedUserIds, ['u-seller']);
+  assert.ok(!o.members.some((m) => m.id === 'mem_s'));
+  assert.equal(o.officeHolders.secretaryLotId, null);
+  assert.ok(o.proxies.every((p) => p.lotId !== t.ids[1] || p.revokedAt));
+  assert.equal(o.lots.find((l) => l.id === t.ids[1]).owners[0].emailNotices, false);
+  assert.ok(r.warnings.some((w) => /office/.test(w)));
+});
+
+test('compliance score is not 100% while required insurance is missing; PL inside the building policy counts', () => {
+  const t = threeLotOc();
+  t.get().createdAt = '2026-11-20T00:00:00Z';
+  const obs = oc.buildObligations(t.get(), TODAY);
+  assert.ok(oc.complianceScore(obs) < 100);
+  t.run('upsertInsurance', { kind: 'building', insurer: 'Ins Co', policyNo: 'P1', from: '2026-11-01', to: '2027-10-31', sumInsured: '2000000', publicLiability: '20000000' });
+  const pl = oc.buildObligations(t.get(), TODAY).find((x) => x.key.startsWith('ins-public_liability'));
+  assert.ok(pl && !pl.missing, 'public liability in the building policy satisfies s 60');
+});
+
+test('financial statements treat fees paid in advance as a liability', () => {
+  const t = threeLotOc();
+  t.run('recordCredit', { lotId: t.ids[0], amount: '100.00', date: '2026-08-01' }, admin('2026-08-01'));
+  const fs = oc.financialStatement(t.get(), '2026-08-01');
+  assert.equal(fs.totals.incomeCents, 0);
+  assert.equal(fs.prepaidCents, 10000);
+  assert.equal(fs.totals.closingCents, 10000);
+  assert.equal(fs.reconciles, true);
+});
+
+test('owner statement of account and Schedule 1 proxy form render', () => {
+  const t = threeLotOc();
+  const b = approvedBudget(t);
+  t.run('raiseFees', { budgetId: b }, admin('2026-06-01'));
+  const st = oc.docs.statementOfAccount(t.get(), t.ids[0], { date: '2026-07-10' });
+  assert.match(st, /Statement of account/);
+  assert.match(st, /not a fee notice/);
+  const mtg = t.run('createMeeting', { type: 'SGM', date: '2026-12-20' }).id;
+  const notice = oc.docs.meetingNotice(t.get(), mtg);
+  assert.match(notice, /Schedule 1—Proxy form/);
+  assert.match(notice, /I confirm that I have the right to sign this proxy form on behalf of all owners of this lot\./);
+});

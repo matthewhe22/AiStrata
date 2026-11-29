@@ -8,6 +8,8 @@ import { sum, financialYear, addDays, todayIso } from './util.js';
 import { budgetFor, budgetTotals } from './model.js';
 import { outstandingCents } from './levies.js';
 
+const ADVANCE = 'Fees paid in advance';
+
 function opening(oc) {
   const ob = oc.settings.openingBalance || {};
   return { date: ob.date || '', admin: ob.adminCents || 0, maintenance: ob.maintenanceCents || 0 };
@@ -45,12 +47,16 @@ export function financialStatement(oc, period) {
   const closingCheck = fundBalances(oc, fy.end);
   const funds = ['admin', 'maintenance'].map((fund) => {
     const tx = inYear.filter((t) => t.fund === fund);
-    const income = tx.filter((t) => t.type === 'income');
+    // Money received in advance is owed back to (or held for) the owner until applied: a
+    // liability, not income. It moves cash but is shown separately (see prepaidCents).
+    const advance = tx.filter((t) => t.category === ADVANCE);
+    const income = tx.filter((t) => t.type === 'income' && t.category !== ADVANCE);
     const expense = tx.filter((t) => t.type === 'expense');
     const openingBal = startsMidYear ? ob[fund] : fundBalances(oc, addDays(fy.start, -1))[fund];
     const incomeCents = sum(income, (t) => t.amountCents);
     const expenseCents = sum(expense, (t) => t.amountCents);
-    const closingCents = openingBal + incomeCents - expenseCents;
+    const advanceCents = sum(advance, (t) => (t.type === 'income' ? t.amountCents : -t.amountCents));
+    const closingCents = openingBal + incomeCents - expenseCents + advanceCents;
     return {
       fund,
       label: fund === 'admin' ? 'Administrative fund' : 'Maintenance fund',
@@ -60,6 +66,7 @@ export function financialStatement(oc, period) {
       incomeCents,
       expenseCents,
       surplusCents: incomeCents - expenseCents,
+      advanceCents,
       closingCents,
       // Independent check: the statement must agree with the cash book balance at year end.
       reconciles: closingCents === closingCheck[fund],
@@ -73,7 +80,8 @@ export function financialStatement(oc, period) {
       const paidByEnd = sum((l.payments || []).filter((p) => p.date <= fy.end), (p) => p.amountCents);
       return Math.max(0, l.amountCents - paidByEnd);
     });
-  const prepaid = 0; // payments are never recorded above the amount owing (see recordPayment)
+  // Fees paid in advance (unapplied credits) held at year end — a liability to the owners.
+  const prepaid = sum(oc.transactions.filter((t) => t.category === ADVANCE && t.date <= fy.end && !(ob.date && t.date < ob.date)), (t) => (t.type === 'income' ? t.amountCents : -t.amountCents));
 
   const budget = budgetFor(oc, fy.label);
   const budgetCmp = budget ? (() => {
@@ -98,7 +106,7 @@ export function financialStatement(oc, period) {
       closingCents: sum(funds, (f) => f.closingCents),
     },
     receivablesCents: sum(receivable),
-    prepaidCents: prepaid,
+    prepaidCents: Math.max(0, prepaid),
     budget: budget ? { status: budget.status, totals: budgetTotals(budget), comparison: budgetCmp } : null,
     transactionCount: inYear.length,
     reconciles: funds.every((f) => f.reconciles),

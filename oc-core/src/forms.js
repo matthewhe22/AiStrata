@@ -120,3 +120,28 @@ export const MODEL_RULES = [
   ['p', "(7) If the dispute is not resolved, the grievance committee or owners corporation must notify each party of the party's right to take further action under Part 10 of the Owners Corporations Act 2006."],
   ['p', '(8) This process is separate from and does not limit any further action under Part 10 of the Owners Corporations Act 2006.'],
 ];
+
+/**
+ * Schedule 1 — Proxy form (reg 8), Owners Corporations Regulations 2018, reproduced
+ * verbatim (AustLII consolidation, checked Nov 2026). `*` marks words to delete if
+ * inapplicable. Rendered by documents.proxyFormHtml().
+ */
+export const SCHEDULE_1 = {
+  title: 'Schedule 1—Proxy form',
+  heading: 'OWNERS CORPORATION PLAN NO. {plan} PROXY FORM',
+  under: 'Under regulation 8 of the Owners Corporations Regulations 2018,',
+  partA: [
+    '*to attend, speak and vote on *my/*our behalf up until ___/___/___ [insert date until which proxy authorisation will be valid, up to a maximum period of 12 months]',
+    '*to attend, speak and vote on *my/*our behalf at the annual or special general meeting of the owners corporation to be held on {meetingDate} [insert date]',
+    '*to vote for *me/*us and on *my/*our behalf at the ballot having a closing date of {ballotDate} [insert date]',
+    '*I/*we direct the proxy to vote in relation to the following resolutions or matters as follows—',
+  ],
+  instructions: '[If relevant, set out specific instructions to your proxy concerning how to vote in relation to particular resolutions or matters]',
+  partB: '*To represent *me/*us on the committee of the owners corporation—',
+  confirm: 'I confirm that I have the right to sign this proxy form on behalf of all owners of this lot.',
+  notes: [
+    'If you direct your proxy to abstain, they will not vote on your behalf on a show of hands or on a poll, and your vote will not be counted towards the required majority.',
+    'You should check that your proxy is able to vote on your behalf. There are restrictions on the number of lot owners a proxy can vote on behalf of. Your proxy will not be able to vote on your behalf if they are acting as proxy for too many people.',
+  ],
+  deleteNote: '*Delete if inapplicable',
+};

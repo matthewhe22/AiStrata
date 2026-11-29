@@ -65,7 +65,7 @@ export const GUIDES = [
           <tr><td>VCAT application may be made</td><td>If unpaid 28 days after the final fee notice</td><td>s 32, s 163</td></tr>
         </tbody>
       </table></div>
-      <p>Before going to VCAT for more than twice the current annual fees, check whether a special resolution is needed to start proceedings ${s('s 18')}.</p>
+      <p>An owners corporation can only start a VCAT proceeding if a resolution authorises it ${s('s 18')}: an <strong>ordinary resolution</strong> if the amount claimed is no more than twice the current annual fees, otherwise a <strong>special resolution</strong>. Two-lot owners corporations are exempt ${s('s 7A')}.</p>
 
       <h2 id="interest">Interest on overdue fees</h2>
       <p>An owners corporation does not have to charge interest. If it wants to, a general meeting must resolve to charge it, and the rate cannot exceed the rate fixed under the <em>Penalty Interest Rates Act 1983</em> ${s('s 29')}. The owners corporation may waive interest in a particular case.</p>
