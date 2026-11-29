@@ -192,6 +192,9 @@ Round 3 added the Part 10 workflow and notices (s 153–157), the rules workflow
 
 ## Known limits / next steps
 
+- **Interest is never charged automatically.** Accrued s 29 interest is shown, but only becomes a charge on the lot when an administrator clicks *Charge interest* (Levies). Existing balances do not change on their own.
+- **Fees without a fee notice are not overdue.** Since round 10, a fee whose scheduled date has passed but which never had a fee notice shows “Fee notice not yet given” instead of “Overdue” (legally correct under s 31, but owners may notice the change). Give the fee notice to start the 28-day clock.
+
 - **Concurrency:** on KV alone (no `OC_DO` binding) writes check the version just before saving, which narrows but cannot close the race between two simultaneous editors in different Cloudflare locations. Bind the Durable Object (above) to close it.
 - The essential-safety-measures schedule depends on the occupancy permit or maintenance determination; the portal does not know which measures a building has — copy them in.
 - Owners without email consent still need a printed copy posted. Breach notices (s 155, s 157) can only be given by post or in person (s 158), so the portal prints them but never emails them.
