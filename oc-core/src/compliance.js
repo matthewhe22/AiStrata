@@ -14,6 +14,7 @@ import {
 import { levyStatus, outstandingCents, lotCreditCents } from './levies.js';
 import { inForce } from './voting.js';
 import { proceedingsResolutionType } from './commands.js';
+import { reconciliationStatus, budgetOverruns } from './finance.js';
 import { addDays, addMonths, addYears, addBusinessDays, daysBetween, todayIso, fmtMoney, financialYear, sum } from './util.js';
 
 const SOON_DAYS = 30;
@@ -191,6 +192,36 @@ export function buildObligations(oc, today = todayIso()) {
         route: 'levies',
       });
     }
+  }
+
+  // ---------------------------------------------------------------- money controls (good practice)
+  if (oc.transactions.length) {
+    const rec = reconciliationStatus(oc, today);
+    const due = rec.last ? addDays(rec.last.date, 92) : addDays(today, 30);
+    push({
+      key: `reconcile-${rec.last ? rec.last.date : 'first'}`,
+      title: 'Check the cash book against the bank statement',
+      category: 'Money',
+      ref: cite('s33'),
+      why: 'A quarterly bank reconciliation catches missed payments, double entries and unauthorised withdrawals early — the simplest money control for a small OC.',
+      how: rec.last ? `Last reconciled to ${rec.last.date}${rec.last.diffCents ? ` (difference ${fmtMoney(rec.last.diffCents)}: ${rec.last.note})` : ' — agreed'}. Money → Cash book → Reconcile with bank.` : 'Money → Cash book → Reconcile with bank: enter the closing balance from the latest statement.',
+      due,
+      required: false,
+      route: 'money',
+    });
+  }
+  for (const o of budgetOverruns(oc, fy)) {
+    push({
+      key: `overrun-${fy.label}-${o.category}`,
+      title: `Spending on ${o.category} is ${fmtMoney(o.overCents)} over budget`,
+      category: 'Money',
+      ref: cite('s23'),
+      why: 'Spending well beyond the approved budget may need an OC decision, and the AGM will ask about it.',
+      how: `Budget ${fmtMoney(o.budgetCents)}, spent ${fmtMoney(o.actualCents)} in FY ${fy.label}. Check each payment was approved; if more is needed, put a motion to the OC or a revised budget.`,
+      status: 'option',
+      required: false,
+      route: 'money',
+    });
   }
 
   // ---------------------------------------------------------------- meetings

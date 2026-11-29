@@ -16,6 +16,7 @@ import {
 import { lotById, tierOf, lotLabel, normalizeOc, budgetFor, budgetTotals, currentFy } from './model.js';
 import { planLevyRun, materialiseLevyRun, outstandingCents, levyStatus, inArrears, creditLeftCents, interestCents, feeNoticeOf } from './levies.js';
 import { tally, quorum, inForce, satisfiesType, inArrearsForVote } from './voting.js';
+import { fundBalances } from './finance.js';
 
 // Commands any member (lot owner) may run — always as their own lot. Everything else needs 'admin'.
 // Commands only the server itself may run (email log, digests) — never from /api/oc/action.
@@ -626,6 +627,19 @@ const handlers = {
     if (type === 'expense') assert(tx.approval || tx.resolutionId, 'Record who approved this payment (or link the resolution) — an individual owner, including the chairperson, has no authority to spend OC money alone.');
     oc.transactions.push(tx);
     return { summary: `Recorded ${type} ${fmtMoney(amountCents)} — ${tx.category}`, id: tx.id };
+  },
+
+  /** Compare the cash book with the bank statement balance on a date (a money control). */
+  recordReconciliation(oc, p, ctx) {
+    const at = date(p.date, 'Statement date');
+    assert(at <= ctx.today, 'The statement date cannot be in the future');
+    assert(String(p.bankBalance ?? '').trim() !== '', 'Enter the closing balance from the bank statement');
+    const bankCents = toCents(p.bankBalance);
+    const bookCents = fundBalances(oc, at).total;
+    const diffCents = bankCents - bookCents;
+    if (diffCents !== 0) assert(str(p.note), `The cash book is ${fmtMoney(Math.abs(diffCents))} ${diffCents > 0 ? 'below' : 'above'} the bank balance. Add a note explaining the difference (e.g. an unpresented cheque), or record the missing entries first.`);
+    oc.reconciliations = [...(oc.reconciliations || []), { id: newId('rec'), date: at, bankCents, bookCents, diffCents, note: str(p.note, 500), at: ctx.today }].slice(-60);
+    return { summary: diffCents === 0 ? `Cash book agrees with the bank at ${at} (${fmtMoney(bankCents)})` : `Bank reconciliation at ${at}: difference ${fmtMoney(diffCents)} noted` };
   },
 
   deleteTransaction(oc, p) {

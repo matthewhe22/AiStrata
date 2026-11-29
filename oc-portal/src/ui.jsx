@@ -129,8 +129,8 @@ export function FormModal({ title, onClose, onSubmit, submitLabel = 'Save', chil
     setBusy(true);
     setErr('');
     try {
-      await onSubmit();
-      onClose();
+      // Returning false keeps the dialog open (multi-step forms).
+      if ((await onSubmit()) !== false) onClose();
     } catch (ex) {
       setErr(ex.message || String(ex));
     } finally {

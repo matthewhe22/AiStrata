@@ -974,3 +974,23 @@ test('a lot payment is applied to the oldest fees first, with any extra held as 
   const first = t2.get().levies.filter((l) => l.lotId === t2.ids[1]).sort((a, c) => (a.dueDate < c.dueDate ? -1 : a.dueDate > c.dueDate ? 1 : a.fund === 'admin' ? -1 : 1))[0];
   assert.equal(oc.paidCents(first), 1000);
 });
+
+test('money controls: bank reconciliation, budget overruns and the tax summary', () => {
+  const t = threeLotOc();
+  t.run('addTransaction', { type: 'income', date: '2026-08-01', category: 'Bank interest', amount: '12.50', payee: 'Bank' }, admin('2026-08-02'));
+  t.run('addTransaction', { type: 'expense', date: '2026-08-03', category: 'Gardening & grounds', amount: '100', payee: 'Gardener', approval: 'Chair and secretary' }, admin('2026-08-04'));
+  // Book balance on 31 Aug = 12.50 - 100 = -87.50.
+  assert.throws(() => t.run('recordReconciliation', { date: '2026-08-31', bankBalance: '-80.00' }, admin('2026-09-01')), /Add a note/);
+  t.run('recordReconciliation', { date: '2026-08-31', bankBalance: '-87.50' }, admin('2026-09-01'));
+  const rec = oc.reconciliationStatus(t.get(), '2026-09-01');
+  assert.equal(rec.last.diffCents, 0);
+  assert.ok(oc.buildObligations(t.get(), '2026-09-01').some((o) => o.key === 'reconcile-2026-08-31'));
+  const tax = oc.taxSummary(t.get(), '2026-08-01');
+  assert.equal(tax.nonMutualCents, 1250);
+  assert.equal(tax.gst.registered, false);
+  const b = approvedBudget(t);
+  const lines = t.get().budgets.find((x) => x.id === b).lines;
+  const cat = lines[0].category;
+  t.run('addTransaction', { type: 'expense', date: '2026-08-05', category: cat, amount: String(lines[0].amountCents / 100 * 2), payee: 'Supplier', approval: 'OC resolution' }, admin('2026-08-06'));
+  assert.ok(oc.budgetOverruns(t.get(), '2026-08-06').some((o) => o.category === cat));
+});

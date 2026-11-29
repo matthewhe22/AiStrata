@@ -3,7 +3,7 @@ import React, { useMemo, useState } from 'react';
 import {
   levyStatus, outstandingCents, lotBalance, planLevyRun, budgetFor, budgetTotals, currentFy, financialYear,
   financialStatement, gstSummary, fundBalances, lotLabel, ownerNames, fmtMoney, addDays, addMonths, docs, sum, tierOf,
-  currentAnnualFeesCents, STATUTORY, noticeRecipients, readBankCsv, matchDeposits, allocateDeposits, effectiveDueDate, proceedingsResolutionType, interestCents,
+  currentAnnualFeesCents, STATUTORY, noticeRecipients, readBankCsv, matchDeposits, allocateDeposits, effectiveDueDate, proceedingsResolutionType, interestCents, reconciliationStatus, taxSummary,
 } from '../../oc-core/src/index.js';
 import { useOc } from './ctx.js';
 import { usableResolutions, resolutionOptions } from './resolutions.js';
@@ -460,11 +460,12 @@ export function MoneyPage() {
   return (
     <>
       <PageHeader title="Money" sub={<>Budget, cash book and financial statements <Ref>s 23, s 33, s 34</Ref></>} />
-      <Tabs value={tab} onChange={setTab} tabs={[['budget', 'Budget'], ['cashbook', 'Cash book'], ['statements', 'Financial statements'], ...(oc.profile.gstRegistered ? [['gst', 'GST']] : [])]} />
+      <Tabs value={tab} onChange={setTab} tabs={[['budget', 'Budget'], ['cashbook', 'Cash book'], ['statements', 'Financial statements'], ...(oc.profile.gstRegistered ? [['gst', 'GST']] : []), ['tax', 'Tax summary']]} />
       {tab === 'budget' && <BudgetTab />}
       {tab === 'cashbook' && <CashbookTab />}
       {tab === 'statements' && <StatementsTab />}
       {tab === 'gst' && <GstTab />}
+      {tab === 'tax' && <TaxTab />}
     </>
   );
 }
@@ -556,17 +557,21 @@ function CashbookTab() {
   const [range, setRange] = useState('fy');
   const rows = [...oc.transactions].filter((t) => range === 'all' || (t.date >= fy.start && t.date <= fy.end)).sort((a, b) => (a.date < b.date ? 1 : -1));
   const bal = fundBalances(oc, today);
+  const rec = reconciliationStatus(oc, today);
+  const [recon, setRecon] = useState(false);
   return (
     <>
       <div className="stats">
         <Stat label="Administrative fund" value={fmtMoney(bal.admin)} />
         <Stat label="Maintenance fund" value={fmtMoney(bal.maintenance)} />
         <Stat label="Total cash" value={fmtMoney(bal.total)} sub="Should match your bank statement" />
+        <Stat label="Last bank check" value={rec.last ? <D d={rec.last.date} /> : 'Never'} sub={rec.last ? (rec.last.diffCents ? `Difference ${fmtMoney(rec.last.diffCents)}` : 'Agreed with the bank') : 'Reconcile at least quarterly'} tone={!rec.last || rec.daysSince > 92 ? 'amber' : rec.last.diffCents ? 'amber' : 'green'} />
       </div>
       <div className="row between wrap">
         <select className="inp inp-sm" value={range} onChange={(e) => setRange(e.target.value)} aria-label="Range"><option value="fy">FY {fy.label}</option><option value="all">All entries</option></select>
         <div className="row">
           <Button onClick={() => downloadCsv(`cashbook-${oc.profile.planNumber || 'oc'}.csv`, [['Date', 'Type', 'Fund', 'Category', 'Payee', 'Description', 'Amount', 'GST', 'Invoice', 'Approval'], ...rows.map((t) => [t.date, t.type, t.fund, t.category, t.payee, t.description, (t.amountCents / 100).toFixed(2), (t.gstCents / 100).toFixed(2), t.invoiceNo || '', t.approval || ''])])}>Export CSV</Button>
+          {isAdmin(role) && <Button onClick={() => setRecon(true)}>Reconcile with bank…</Button>}
           {isAdmin(role) && <><Button onClick={() => setAdd('income')}>+ Income</Button><Button kind="primary" onClick={() => setAdd('expense')}>+ Expense</Button></>}
         </div>
       </div>
@@ -582,6 +587,58 @@ function CashbookTab() {
         ]} />
       </Card>
       {add && <TxModal type={add} onClose={() => setAdd(null)} />}
+      {recon && <ReconcileModal onClose={() => setRecon(false)} />}
+    </>
+  );
+}
+
+function ReconcileModal({ onClose }) {
+  const { oc, run, today } = useOc();
+  const [f, setF] = useState({ date: today, bankBalance: '', note: '' });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  const book = fundBalances(oc, f.date || today).total;
+  let diff = null;
+  try { diff = f.bankBalance.trim() ? Math.round(Number(f.bankBalance.replace(/[$,\s]/g, '')) * 100) - book : null; } catch { diff = null; }
+  return (
+    <FormModal title="Reconcile with the bank statement" onClose={onClose} submitLabel="Record reconciliation" onSubmit={() => run('recordReconciliation', f)}>
+      <p className="field-wide">Enter the closing balance shown on the OC's bank statement. The cash book (all funds) should show the same amount on that date.</p>
+      <Field label="Statement date"><Input type="date" value={f.date} onChange={s('date')} /></Field>
+      <Field label="Bank statement closing balance ($)"><Input value={f.bankBalance} onChange={s('bankBalance')} inputMode="decimal" /></Field>
+      <p className="field-wide">Cash book on that date: <strong>{fmtMoney(book)}</strong>{diff !== null && !Number.isNaN(diff) && <> · {diff === 0 ? <span className="ok">agrees ✓</span> : <span className="red">difference {fmtMoney(diff)}</span>}</>}</p>
+      {diff !== 0 && diff !== null && <Field label="Explain the difference" wide hint="e.g. a cheque not yet presented, bank fees not yet entered"><Textarea value={f.note} onChange={s('note')} rows={2} /></Field>}
+    </FormModal>
+  );
+}
+
+function TaxTab() {
+  const { oc, today } = useOc();
+  const [fyLabel, setFy] = useState(currentFy(oc, today).label);
+  const fys = [...new Set([currentFy(oc, today).label, ...oc.budgets.map((b) => b.fy)])].sort().reverse();
+  // The FY starting in the label's first year: the day after that year's FY end date.
+  const period = financialYear(fyLabel.includes('-') ? addDays(`${fyLabel.slice(0, 4)}-${oc.settings.fyEnd}`, 1) : `${fyLabel}-01-01`, oc.settings.fyEnd);
+  const t = taxSummary(oc, period);
+  const rows = (list) => (list.length ? list.map((r) => <li key={r.category} className="row between"><span>{r.category}</span><Money cents={r.amountCents} /></li>) : <li className="muted">None</li>);
+  return (
+    <>
+      <div className="row between wrap"><p className="muted small">A summary for your treasurer or accountant — general information, not tax advice.</p>
+        <select className="inp inp-sm" value={fyLabel} onChange={(e) => setFy(e.target.value)} aria-label="Financial year">{fys.map((f) => <option key={f} value={f}>FY {f}</option>)}</select></div>
+      <div className="stats">
+        <Stat label="Member income (mutual)" value={fmtMoney(t.mutualCents)} sub="Fees and levies — generally not taxable" />
+        <Stat label="Outside income" value={fmtMoney(t.nonMutualCents)} sub="e.g. bank interest — generally taxable" tone={t.nonMutualCents ? 'amber' : undefined} />
+        <Stat label="Income to check" value={fmtMoney(t.checkCents)} sub="Ask your accountant how to treat it" />
+        <Stat label="GST turnover" value={fmtMoney(t.gst.turnoverCents)} sub={t.gst.registered ? 'Registered for GST' : `Registration needed from ${fmtMoney(t.gst.thresholdCents)}`} tone={t.gst.near ? 'amber' : undefined} />
+      </div>
+      <div className="grid2">
+        <Card title="Outside (non-mutual) income"><ul className="facts">{rows(t.nonMutual)}</ul></Card>
+        <Card title="Income to check"><ul className="facts">{rows(t.check)}</ul></Card>
+      </div>
+      <Card title="What this means">
+        <ul className="facts">
+          <li>An owners corporation is generally taxed like a company, but money from its own members (fees and levies) is usually <strong>mutual income</strong> and not taxable.</li>
+          <li>Income from outsiders — most commonly <strong>interest on the OC's bank account</strong> — is usually taxable. If the OC has taxable income it may need to lodge a tax return, or a non-lodgment advice; check with your accountant or the ATO.</li>
+          <li>{t.gst.registered ? 'The OC is registered for GST: lodge activity statements as required (see the GST tab).' : t.gst.near ? <strong>GST turnover is approaching the registration threshold — talk to your accountant.</strong> : 'Below the GST registration threshold — registration is optional.'}</li>
+        </ul>
+      </Card>
     </>
   );
 }

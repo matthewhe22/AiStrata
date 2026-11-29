@@ -129,3 +129,49 @@ export function gstSummary(oc, { start, end }) {
 export function totalOwing(oc) {
   return sum(oc.levies.filter((l) => !l.voided), outstandingCents);
 }
+
+/** Last bank reconciliation, and whether the cash book agreed with the bank. */
+export function reconciliationStatus(oc, today = todayIso()) {
+  const list = [...(oc.reconciliations || [])].sort((a, b) => (a.date < b.date ? 1 : -1));
+  const last = list[0] || null;
+  return { last, daysSince: last ? Math.round((Date.parse(today) - Date.parse(last.date)) / 86400000) : null, history: list };
+}
+
+/** Expense categories where spending this year is more than 10% (and $100) over the budget line. */
+export function budgetOverruns(oc, period) {
+  const fs = financialStatement(oc, period);
+  return (fs.budget?.comparison || []).filter((r) => r.budgetCents > 0 && r.actualCents > r.budgetCents * 1.1 && r.actualCents - r.budgetCents >= 10000)
+    .map((r) => ({ ...r, overCents: r.actualCents - r.budgetCents }));
+}
+
+// Income an owners corporation receives from its members (fees, levies) is generally mutual
+// income, not taxable; income from outside (bank interest, rent, commissions) generally is.
+const MUTUAL = /^(levies \(fees\)|special levy|interest on overdue fees)$/i;
+const NON_MUTUAL = /(bank interest|interest received|interest income|rent|commission|licen[cs]e fee|advertising|telco|antenna)/i;
+
+/**
+ * A plain summary for the treasurer and accountant — not tax advice. Splits the year's
+ * income into member (mutual) income, outside (non-mutual) income and income to check, and
+ * compares GST turnover with the registration threshold.
+ */
+export function taxSummary(oc, period) {
+  const fy = period.start ? period : financialYear(period, oc.settings.fyEnd);
+  const inYear = oc.transactions.filter((t) => t.date >= fy.start && t.date <= fy.end && t.type === 'income' && t.category !== ADVANCE);
+  const group = (test) => {
+    const m = new Map();
+    for (const t of inYear.filter(test)) m.set(t.category, (m.get(t.category) || 0) + t.amountCents);
+    return [...m.entries()].map(([category, amountCents]) => ({ category, amountCents }));
+  };
+  const mutual = group((t) => MUTUAL.test(t.category));
+  const nonMutual = group((t) => !MUTUAL.test(t.category) && NON_MUTUAL.test(`${t.category} ${t.description || ''}`));
+  const check = group((t) => !MUTUAL.test(t.category) && !NON_MUTUAL.test(`${t.category} ${t.description || ''}`));
+  const turnover = sum(inYear, (t) => t.amountCents - (t.gstCents || 0));
+  return {
+    fy,
+    mutual, nonMutual, check,
+    mutualCents: sum(mutual, (r) => r.amountCents),
+    nonMutualCents: sum(nonMutual, (r) => r.amountCents),
+    checkCents: sum(check, (r) => r.amountCents),
+    gst: { registered: Boolean(oc.profile.gstRegistered), turnoverCents: turnover, thresholdCents: 7500000, near: !oc.profile.gstRegistered && turnover >= 6000000 },
+  };
+}
