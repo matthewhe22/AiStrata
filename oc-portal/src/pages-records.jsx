@@ -592,7 +592,7 @@ export function SettingsPage() {
             <li>Committee <Ref>s 100</Ref>: {o.committeeLotIds?.length ? o.committeeLotIds.map((id) => lotLabel(oc, id)).join(', ') : `none (${req.committee})`}</li>
           </ul>
         </Card>
-        <Card title="Fees & compliance settings" action={admin && <Button size="sm" onClick={() => setSet({ fyEnd: oc.settings.fyEnd, feeFrequency: oc.settings.feeFrequency, rate: oc.settings.penaltyInterest?.rate ?? 10, enabled: Boolean(oc.settings.penaltyInterest?.enabled), resolutionId: oc.settings.penaltyInterest?.resolutionId || '', feeUnitValue: oc.settings.feeUnit.value, feeUnitYear: oc.settings.feeUnit.year, insuranceReminderDays: oc.settings.insuranceReminderDays, auditOptIn: oc.settings.auditOptIn, maintenancePlanOptIn: oc.settings.maintenancePlanOptIn, remindersEnabled: oc.settings.remindersEnabled !== false })}>Edit</Button>}>
+        <Card title="Fees & compliance settings" action={admin && <Button size="sm" onClick={() => setSet({ fyEnd: oc.settings.fyEnd, feeFrequency: oc.settings.feeFrequency, rate: oc.settings.penaltyInterest?.rate ?? 10, enabled: Boolean(oc.settings.penaltyInterest?.enabled), resolutionId: oc.settings.penaltyInterest?.resolutionId || '', feeUnitValue: oc.settings.feeUnit.value, feeUnitYear: oc.settings.feeUnit.year, insuranceReminderDays: oc.settings.insuranceReminderDays, auditOptIn: oc.settings.auditOptIn, maintenancePlanOptIn: oc.settings.maintenancePlanOptIn, remindersEnabled: oc.settings.remindersEnabled !== false, ownerPaymentReminders: Boolean(oc.settings.ownerPaymentReminders) })}>Edit</Button>}>
           <ul className="facts">
             <li>Financial year ends {oc.settings.fyEnd.split('-').reverse().join('/')} (FY {financialYear(new Date().toISOString().slice(0, 10), oc.settings.fyEnd).label})</li>
             <li>Fees paid {oc.settings.feeFrequency}</li>
@@ -684,7 +684,7 @@ export function SettingsPage() {
         <Field label="Role"><Select value={mem.role} onChange={(v) => setMem((x) => ({ ...x, role: v }))} options={[['owner', 'Owner (view, vote, report)'], ['admin', 'Administrator (office holder)']]} /></Field>
         <Field label="Lot"><Select value={mem.lotId} onChange={(v) => setMem((x) => ({ ...x, lotId: v }))} options={lotOpts} /></Field>
       </FormModal>}
-      {set && <FormModal title="Fees & compliance settings" onClose={() => setSet(null)} onSubmit={() => run('updateSettings', { fyEnd: set.fyEnd, feeFrequency: set.feeFrequency, insuranceReminderDays: set.insuranceReminderDays, auditOptIn: set.auditOptIn, maintenancePlanOptIn: set.maintenancePlanOptIn, remindersEnabled: set.remindersEnabled, feeUnit: { value: set.feeUnitValue, year: set.feeUnitYear }, penaltyInterest: { enabled: set.enabled, rate: set.rate, resolutionId: set.resolutionId || null } })}>
+      {set && <FormModal title="Fees & compliance settings" onClose={() => setSet(null)} onSubmit={() => run('updateSettings', { fyEnd: set.fyEnd, feeFrequency: set.feeFrequency, insuranceReminderDays: set.insuranceReminderDays, auditOptIn: set.auditOptIn, maintenancePlanOptIn: set.maintenancePlanOptIn, remindersEnabled: set.remindersEnabled, ownerPaymentReminders: set.ownerPaymentReminders, feeUnit: { value: set.feeUnitValue, year: set.feeUnitYear }, penaltyInterest: { enabled: set.enabled, rate: set.rate, resolutionId: set.resolutionId || null } })}>
         <Field label="Financial year ends"><Select value={set.fyEnd} onChange={(v) => setSet((x) => ({ ...x, fyEnd: v }))} options={[['06-30', '30 June'], ['12-31', '31 December'], ['03-31', '31 March'], ['09-30', '30 September']]} /></Field>
         <Field label="Fee instalments"><Select value={set.feeFrequency} onChange={(v) => setSet((x) => ({ ...x, feeFrequency: v }))} options={[['quarterly', 'Quarterly'], ['half-yearly', 'Half-yearly'], ['annual', 'Annually'], ['monthly', 'Monthly']]} /></Field>
         <div className="field-wide"><Check checked={set.enabled} onChange={(v) => setSet((x) => ({ ...x, enabled: v }))} label="Charge interest on overdue fees (needs an OC resolution, s 29)" /></div>
@@ -697,6 +697,7 @@ export function SettingsPage() {
           <Check checked={set.auditOptIn} onChange={(v) => setSet((x) => ({ ...x, auditOptIn: v }))} label="We have resolved to have our accounts audited or reviewed (optional, s 35)" />
           <Check checked={set.maintenancePlanOptIn} onChange={(v) => setSet((x) => ({ ...x, maintenancePlanOptIn: v }))} label="We keep a maintenance plan (optional, s 36)" />
           <Check checked={set.remindersEnabled} onChange={(v) => setSet((x) => ({ ...x, remindersEnabled: v }))} label="Email administrators reminders when something is overdue or due within a week" />
+          <Check checked={set.ownerPaymentReminders} onChange={(v) => setSet((x) => ({ ...x, ownerPaymentReminders: v }))} label="Email owners a friendly payment reminder a week before fees are due, and once if they are 3 days overdue (only owners who agreed to email notices)" />
         </div>
       </FormModal>}
     </>

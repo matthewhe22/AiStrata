@@ -108,7 +108,7 @@ function sign(payload, env) {
 }
 
 export function createSessionCookie(userId, env) {
-  const payload = JSON.stringify({ uid: userId, exp: Date.now() + SESSION_TTL_SECONDS * 1000 });
+  const payload = JSON.stringify({ uid: userId, iat: Date.now(), exp: Date.now() + SESSION_TTL_SECONDS * 1000 });
   const encoded = Buffer.from(payload).toString('base64url');
   const value = `${encoded}.${sign(encoded, env)}`;
   return `${SESSION_COOKIE}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_SECONDS}`;
@@ -129,6 +129,10 @@ function parseCookies(header) {
 }
 
 export function getUserIdFromRequest(request, env) {
+  return getSessionFromRequest(request, env)?.uid || null;
+}
+
+function getSessionFromRequest(request, env) {
   const cookies = parseCookies(request.headers.get('cookie'));
   const value = cookies[SESSION_COOKIE];
   if (!value) return null;
@@ -144,16 +148,19 @@ export function getUserIdFromRequest(request, env) {
   try {
     const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
     if (payload.exp < Date.now()) return null;
-    return payload.uid;
+    return payload;
   } catch {
     return null;
   }
 }
 
 export async function requireUser(request, env) {
-  const userId = getUserIdFromRequest(request, env);
-  if (!userId) return null;
-  return usersStore(env).get(userId);
+  const session = getSessionFromRequest(request, env);
+  if (!session?.uid) return null;
+  const user = await usersStore(env).get(session.uid);
+  // A password reset signs out every session started before it.
+  if (user && user.passwordChangedAt && (session.iat || 0) < Date.parse(user.passwordChangedAt)) return null;
+  return user;
 }
 
 export function publicUser(user) {

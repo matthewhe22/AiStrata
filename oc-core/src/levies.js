@@ -263,3 +263,29 @@ export function materialiseLevyRun(oc, plan, { batchId = newId('run'), now = tod
 }
 
 export { financialYear };
+
+/**
+ * Friendly payment reminders for owners (not a statutory notice): fees whose fee-notice due
+ * date is 1–7 days away ("upcoming"), or passed 3+ days ago before any final notice
+ * ("overdue"). Each reminder is sent once (keys recorded in oc.ownerReminders).
+ */
+export function ownerPaymentReminders(oc, today = todayIso()) {
+  if (!oc.settings.ownerPaymentReminders) return [];
+  const sent = new Set((oc.ownerReminders || []).map((r) => r.key));
+  const byLot = new Map();
+  for (const l of oc.levies) {
+    if (l.voided || l.interest || outstandingCents(l) <= 0) continue;
+    const due = effectiveDueDate(l);
+    if (!due || (l.notices || []).some((n) => n.type === 'final')) continue;
+    const days = daysBetween(today, due);
+    const kind = days >= 1 && days <= 7 ? 'upcoming' : days <= -3 && days >= -60 ? 'overdue' : null;
+    if (!kind || sent.has(`pay-${l.id}-${kind}`)) continue;
+    const r = byLot.get(l.lotId) || { lotId: l.lotId, kind, levies: [], cents: 0, due };
+    if (kind === 'overdue') r.kind = 'overdue';
+    r.levies.push(l);
+    r.cents += outstandingCents(l);
+    if (due < r.due) r.due = due;
+    byLot.set(l.lotId, r);
+  }
+  return [...byLot.values()].map((r) => ({ ...r, keys: r.levies.map((l) => `pay-${l.id}-${daysBetween(today, effectiveDueDate(l)) > 0 ? 'upcoming' : 'overdue'}`) }));
+}

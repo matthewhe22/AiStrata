@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   buildObligations, complianceScore, checkInvariants, tierOf, reqsOf, totals, arrearsSummary, fundBalances, setupSteps, fmtDate,
-  todayIso, fmtMoney, lotLabel, thresholds, TIER_DEFS, currentFy, lastAgm, addMonths,
+  todayIso, fmtMoney, lotLabel, thresholds, TIER_DEFS, currentFy, lastAgm, addMonths, effectiveDueDate, daysBetween,
 } from '../../oc-core/src/index.js';
 import { live, demo } from './store.js';
 import { Button, Card, PageHeader, Badge, Stat, Empty, ToastHost, ConfirmHost, useToast, Ref, D, cx, FormModal, Field, Input, Textarea } from './ui.jsx';
@@ -152,18 +152,46 @@ function SetupChecklist({ steps }) {
 }
 
 function MyLot({ lot }) {
-  const { oc, today } = useOc();
+  const { oc, today, toast } = useOc();
   const levies = oc.levies.filter((l) => l.lotId === lot.id && !l.voided && l.issueDate <= today);
-  const owing = levies.reduce((s, l) => s + Math.max(0, l.amountCents - (l.payments || []).reduce((a, p) => a + p.amountCents, 0)), 0);
-  const next = oc.levies.filter((l) => l.lotId === lot.id && !l.voided && l.dueDate >= today).sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1))[0];
+  const owingOf = (l) => Math.max(0, l.amountCents - (l.payments || []).reduce((a, p) => a + p.amountCents, 0));
+  const owing = levies.reduce((s, l) => s + owingOf(l), 0);
+  // "Pay now": what is due — fees whose fee-notice due date has passed or falls within 30 days.
+  const payable = levies.filter((l) => owingOf(l) > 0 && effectiveDueDate(l) && daysBetween(today, effectiveDueDate(l)) <= 30);
+  const payNow = payable.reduce((s, l) => s + owingOf(l), 0);
+  const overdue = payable.some((l) => effectiveDueDate(l) < today);
+  const firstDue = payable.map((l) => effectiveDueDate(l)).sort()[0];
+  const next = oc.levies.filter((l) => l.lotId === lot.id && !l.voided && owingOf(l) > 0 && (effectiveDueDate(l) || l.dueDate) >= today).sort((a, b) => ((effectiveDueDate(a) || a.dueDate) < (effectiveDueDate(b) || b.dueDate) ? -1 : 1))[0];
   const openBallots = oc.motions.filter((m) => m.via === 'ballot' && m.status === 'open');
+  const bank = oc.profile.bank || {};
+  const ref = `LOT${lot.number}`;
+  const copy = (text, what) => { try { navigator.clipboard.writeText(text); toast(`${what} copied`); } catch { /* ignore */ } };
   return (
-    <ul className="facts">
-      <li>Balance owing: <strong>{fmtMoney(owing)}</strong></li>
-      {next && <li>Next fee: <strong>{fmtMoney(next.amountCents)}</strong> due <D d={next.dueDate} /></li>}
-      <li>Lot entitlement {lot.entitlement} · liability {lot.liability} of {totals(oc).liability}</li>
-      {openBallots.length > 0 && <li><a href="#/meetings">{openBallots.length} ballot(s) open for your vote →</a></li>}
-    </ul>
+    <>
+      {payNow > 0 && (
+        <div className={`paynow ${overdue ? 'paynow-late' : ''}`} role="region" aria-label="Pay now">
+          <div className="row between wrap">
+            <div><div className="muted small">{overdue ? 'Overdue — please pay now' : 'To pay'}</div><div className="paynow-amt">{fmtMoney(payNow)}</div>
+              <div className="small muted">{overdue ? <>Was due <D d={firstDue} /></> : <>Due <D d={firstDue} /></>}</div></div>
+            <a className="btn btn-sm" href="#/levies">See details</a>
+          </div>
+          {bank.account ? (
+            <ul className="facts small">
+              <li>Account name <strong>{bank.name || 'Owners corporation'}</strong></li>
+              <li>BSB <strong>{bank.bsb}</strong> <button type="button" className="linkbtn" onClick={() => copy(bank.bsb, 'BSB')}>Copy</button> · Account <strong>{bank.account}</strong> <button type="button" className="linkbtn" onClick={() => copy(bank.account, 'Account number')}>Copy</button></li>
+              <li>Reference <strong>{ref}</strong> <button type="button" className="linkbtn" onClick={() => copy(ref, 'Reference')}>Copy</button> — always include it so your payment is matched</li>
+            </ul>
+          ) : <p className="small">Payment details haven't been entered yet — ask your secretary.</p>}
+          {overdue && <p className="small muted">Having trouble paying? Talk to your secretary about a payment plan.</p>}
+        </div>
+      )}
+      <ul className="facts">
+        <li>Balance owing: <strong>{fmtMoney(owing)}</strong></li>
+        {next && <li>Next fee: <strong>{fmtMoney(owingOf(next))}</strong> {effectiveDueDate(next) ? <>due <D d={effectiveDueDate(next)} /></> : <>— fee notice to come (scheduled <D d={next.dueDate} />)</>}</li>}
+        <li>Lot entitlement {lot.entitlement} · liability {lot.liability} of {totals(oc).liability}</li>
+        {openBallots.length > 0 && <li><a href="#/meetings">{openBallots.length} ballot(s) open for your vote →</a></li>}
+      </ul>
+    </>
   );
 }
 
@@ -346,7 +374,7 @@ function Shell({ store, session, onSwitch, onSignOut }) {
             <button className="burger" aria-label="Menu" aria-expanded={navOpen} aria-controls="sidenav" onClick={() => setNavOpen((x) => !x)}>☰</button>
             <span className="topbar-t">{label(route) || 'Home'}</span>
           </div>
-          {store.mode === 'demo' && <div className="demo-banner">You're exploring a demo 3-lot OC. Changes stay in this browser. <a href="/login.html?next=/oc/">Create a free account</a> to manage your own.</div>}
+          {store.mode === 'demo' && <div className="demo-banner">You're exploring a demo 3-lot OC. Changes stay in this browser. <a href="/login.html?mode=signup&next=/oc/">Create a free account</a> to manage your own.</div>}
           <main className="content" id="main" tabIndex={-1}><Page /></main>
           <footer className="foot muted small">General information based on the Owners Corporations Act 2006 (Vic) and Regulations 2018 — not legal advice. Check current approved forms and fee units at consumer.vic.gov.au.</footer>
         </div>
@@ -380,7 +408,9 @@ function Landing({ onDemo, error, invite }) {
         </ul>
         {error && <p className="form-err">{error}</p>}
         <div className="row">
-          <a className="btn btn-primary" href={`/login.html?next=${encodeURIComponent(next)}`}>{invite ? 'Sign in to accept' : 'Sign in / create account'}</a>
+          <a className="btn btn-primary" href={`/login.html?next=${encodeURIComponent(next)}`}>{invite ? 'Sign in to accept' : 'Sign in'}</a>
+          {!invite && <a className="btn" href={`/login.html?mode=signup&next=${encodeURIComponent(next)}`}>Create a free account</a>}
+          {invite && <a className="btn" href={`/login.html?mode=signup&next=${encodeURIComponent(next)}`}>New here? Create an account</a>}
           {!invite && <Button onClick={onDemo}>Explore the 3-lot demo</Button>}
         </div>
       </div>

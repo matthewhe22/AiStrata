@@ -939,3 +939,19 @@ test('batch 2: impossible dates and non-finite amounts are rejected', () => {
   const lot = t.get().lots[0];
   assert.throws(() => t.run('recordCredit', { lotId: lot.id, amount: '10', date: '2026-02-31' }), /real date/);
 });
+
+test('owner payment reminders: opt-in, a week before the due date and once when overdue', () => {
+  const t = threeLotOc();
+  const b = approvedBudget(t);
+  t.run('raiseFees', { budgetId: b }, admin('2026-06-01'));
+  const q1 = t.get().levies.filter((l) => l.lotId === t.ids[0] && l.period.index === 1);
+  t.run('recordNotice', { type: 'fee', levyIds: q1.map((l) => l.id), date: '2026-06-03' }, admin('2026-06-03'));
+  assert.equal(oc.ownerPaymentReminders(t.get(), '2026-06-26').length, 0); // off by default
+  t.run('updateSettings', { ownerPaymentReminders: true });
+  const up = oc.ownerPaymentReminders(t.get(), '2026-06-26');
+  assert.equal(up.length, 1);
+  assert.equal(up[0].kind, 'upcoming');
+  t.run('recordOwnerReminders', { keys: up[0].keys, lots: 1 }, { ...admin('2026-06-26') });
+  assert.equal(oc.ownerPaymentReminders(t.get(), '2026-06-27').length, 0);
+  assert.equal(oc.ownerPaymentReminders(t.get(), '2026-07-05')[0].kind, 'overdue');
+});

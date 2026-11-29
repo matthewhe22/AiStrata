@@ -19,7 +19,7 @@ import { tally, quorum, inForce, satisfiesType, inArrearsForVote } from './votin
 
 // Commands any member (lot owner) may run — always as their own lot. Everything else needs 'admin'.
 // Commands only the server itself may run (email log, digests) — never from /api/oc/action.
-export const SYSTEM_COMMANDS = new Set(['recordEmailsSent', 'recordDigest']);
+export const SYSTEM_COMMANDS = new Set(['recordEmailsSent', 'recordDigest', 'recordOwnerReminders']);
 
 const OWNER_COMMANDS = new Set(['castVote', 'reportMaintenance', 'raiseDispute', 'addRepairPhoto', 'requestApproval', 'completeObligation']);
 
@@ -192,7 +192,7 @@ const handlers = {
     if ('fyEnd' in p) { assert(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(p.fyEnd), 'FY end must be MM-DD'); s.fyEnd = p.fyEnd; }
     if ('feeFrequency' in p) { assert(['annual', 'half-yearly', 'quarterly', 'monthly'].includes(p.feeFrequency), 'Unknown frequency'); s.feeFrequency = p.feeFrequency; }
     if ('insuranceReminderDays' in p) s.insuranceReminderDays = Math.max(7, Math.min(120, Number(p.insuranceReminderDays) || 45));
-    for (const k of ['auditOptIn', 'maintenancePlanOptIn', 'remindersEnabled']) if (k in p) s[k] = Boolean(p[k]);
+    for (const k of ['auditOptIn', 'maintenancePlanOptIn', 'remindersEnabled', 'ownerPaymentReminders']) if (k in p) s[k] = Boolean(p[k]);
     if (p.penaltyInterest) {
       const pi = { enabled: Boolean(p.penaltyInterest.enabled), rate: Number(p.penaltyInterest.rate) || 0, resolutionId: p.penaltyInterest.resolutionId || null };
       assert(pi.rate >= 0 && pi.rate <= STATUTORY.penaltyInterestMaxRate, `Penalty interest cannot exceed the Penalty Interest Rates Act rate (${STATUTORY.penaltyInterestMaxRate}% p.a.) — s 29`);
@@ -1347,6 +1347,12 @@ const handlers = {
   recordDigest(oc, p, ctx) {
     oc.digest = { lastSentAt: ctx.today, keys: (p.keys || []).slice(0, 100).map((k) => str(k, 200)) };
     return { summary: `Sent a reminder email to administrators (${(p.keys || []).length} item${(p.keys || []).length === 1 ? '' : 's'})`, private: true };
+  },
+
+  recordOwnerReminders(oc, p, ctx) {
+    const keys = (p.keys || []).slice(0, 200).map((k) => str(k, 120));
+    oc.ownerReminders = [...(oc.ownerReminders || []), ...keys.map((key) => ({ key, at: ctx.today }))].slice(-500);
+    return { summary: `Sent payment reminders to ${Number(p.lots) || 0} lot owner${Number(p.lots) === 1 ? '' : 's'}`, private: true };
   },
 
   dismissOnboarding(oc, p) {
