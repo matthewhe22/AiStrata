@@ -1,5 +1,5 @@
 // StrataFlow Portal — one-stop portal for self-managed owners corporations (Victoria).
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   buildObligations, complianceScore, checkInvariants, tierOf, reqsOf, totals, arrearsSummary, fundBalances, setupSteps, fmtDate,
@@ -83,6 +83,7 @@ function Dashboard() {
       </div>
 
       {settingUp && <SetupChecklist steps={steps} />}
+      <WhatsNew />
 
       <div className="grid2">
         <Card title="What needs doing" action={<Button size="sm" onClick={() => go('compliance')}>Full calendar</Button>} pad={false}>
@@ -147,6 +148,29 @@ function SetupChecklist({ steps }) {
           </li>
         ))}
       </ol>
+    </Card>
+  );
+}
+
+/** Changes made by others since this browser last looked (kept per OC in localStorage). */
+function WhatsNew() {
+  const { oc, userId } = useOc();
+  const key = `sf.seen.${oc.id}`;
+  const [seen, setSeen] = useState(() => { try { return localStorage.getItem(key) || ''; } catch { return ''; } });
+  const latest = (oc.audit || []).at(-1)?.at || '';
+  useEffect(() => {
+    // First visit: start from now rather than showing the whole history.
+    if (!seen && latest) { try { localStorage.setItem(key, latest); } catch { /* ignore */ } setSeen(latest); }
+  }, [seen, latest, key]);
+  const fresh = seen ? (oc.audit || []).filter((a) => a.at > seen && a.by !== userId && a.summary).reverse() : [];
+  if (!fresh.length) return null;
+  const markSeen = () => { try { localStorage.setItem(key, latest); } catch { /* ignore */ } setSeen(latest); };
+  return (
+    <Card title={<>New since your last visit <Badge status="due_soon">{fresh.length}</Badge></>} action={<Button size="sm" onClick={markSeen}>Mark as seen</Button>}>
+      <ul className="activity">{fresh.slice(0, 8).map((a, i) => (
+        <li key={i}><span className="muted small nowrap">{fmtDate(a.at.slice(0, 10))}</span><span>{a.summary}</span><span /></li>))}
+      </ul>
+      {fresh.length > 8 && <p className="muted small">and {fresh.length - 8} more in the activity log.</p>}
     </Card>
   );
 }
@@ -293,14 +317,18 @@ function Shell({ store, session, onSwitch, onSignOut }) {
   const [navOpen, setNavOpen] = useState(false);
   const today = todayIso();
 
+  // Latest OC, so several actions in a row (bulk notices, invites) each build on the last.
+  const ocRef = useRef(state.oc);
+  ocRef.current = state.oc;
   const run = useCallback(async (type, payload) => {
     try {
-      const out = await store.run(state.oc, type, payload);
+      const out = await store.run(ocRef.current, type, payload);
+      ocRef.current = out.oc;
       setState((s) => ({ ...s, oc: out.oc }));
       if (out.result?.summary) toast(out.result.warnings?.length ? `${out.result.summary}. ${out.result.warnings.join('. ')}.` : out.result.summary, out.result.warnings?.length ? 'warn' : 'ok');
       return out.result;
     } catch (err) {
-      if (err.latest) setState((s) => ({ ...s, oc: err.latest }));
+      if (err.latest) { ocRef.current = err.latest; setState((s) => ({ ...s, oc: err.latest })); }
       throw err;
     }
   }, [state.oc, store, toast]);
@@ -308,13 +336,14 @@ function Shell({ store, session, onSwitch, onSignOut }) {
   // Email a notice/invitation through the server, which validates, sends and records it.
   const send = useCallback(async (kind, payload) => {
     try {
-      const out = await store.send(state.oc, kind, payload);
+      const out = await store.send(ocRef.current, kind, payload);
+      ocRef.current = out.oc;
       setState((s) => ({ ...s, oc: out.oc }));
       const r = out.result || {};
       toast(`${r.summary}${r.postLots?.length ? ` — post a printed copy to ${r.postLots.join(', ')}` : ''}`, r.postLots?.length ? 'warn' : 'ok');
       return r;
     } catch (err) {
-      if (err.latest) setState((s) => ({ ...s, oc: err.latest }));
+      if (err.latest) { ocRef.current = err.latest; setState((s) => ({ ...s, oc: err.latest })); }
       throw err;
     }
   }, [state.oc, store, toast]);

@@ -168,6 +168,7 @@ function MotionCard({ mo, meeting }) {
           {mo.status === 'open' && mo.via === 'ballot' && <Button size="sm" onClick={() => openDocument(docs.ballotDoc(oc, mo.id), 'ballot')}>Ballot paper</Button>}
           {mo.status === 'open' && mo.via === 'ballot' && emailEnabled && <Button size="sm" onClick={() => doSend('ballot', { motionId: mo.id }, 'Email the ballot notice to every owner who agreed to email notices? Owners who did not will need a printed copy.')}>Email ballot</Button>}
           {mo.status === 'open' && mo.via === 'ballot' && (allVoted || today > mo.ballot.closingDate) && <Button size="sm" kind="primary" onClick={() => run('closeBallot', { motionId: mo.id })}>Close & count</Button>}
+          {mo.status === 'open' && mo.via === 'meeting' && meeting && ['held', 'minuted'].includes(meeting.status) && mo.votes.length > 0 && <Button size="sm" kind="primary" onClick={() => run('tallyMeetingMotion', { motionId: mo.id })}>Count votes</Button>}
           {mo.status === 'open' && <Button size="sm" onClick={() => run('withdrawMotion', { motionId: mo.id })}>Withdraw</Button>}
           {mo.status === 'interim_special' && <Button size="sm" onClick={() => openDocument(docs.interimSpecialNotice(oc, mo.id), 'interim-special-notice')}>Interim special notice (s 97)</Button>}
           {mo.status === 'interim_special' && emailEnabled && <Button size="sm" onClick={() => doSend('isr', { motionId: mo.id }, 'Email the s 97 notice to every owner who agreed to email notices?')}>Email s 97 notice</Button>}
@@ -209,6 +210,7 @@ function MeetingCard({ m }) {
   return (
     <Card title={<>{m.type === 'AGM' ? 'Annual general meeting' : m.type === 'SGM' ? 'Special general meeting' : 'Committee meeting'} · <D d={m.date} /> {m.time}</>} action={<Badge status={m.status} />}>
       <p className="muted">{m.location}{m.status === 'draft' && formal && <> · notice must be sent by <strong><D d={noticeBy} /></strong> <Ref>s 72</Ref></>}{m.noticeSentAt && <> · notice sent <D d={m.noticeSentAt} /></>}{m.status !== 'draft' && m.status !== 'notice_sent' && <> · quorum {m.quorumMet ? 'met' : <strong>not met — resolutions interim (s 78)</strong>}</>}</p>
+      {admin && formal && <MeetingSteps m={m} motions={motions} today={today} />}
       <details open={m.status === 'draft'}>
         <summary>Agenda ({m.agenda.length} items)</summary>
         <ol className="agenda">{m.agenda.map((a) => <li key={a.id}>{a.title}</li>)}</ol>
@@ -225,6 +227,7 @@ function MeetingCard({ m }) {
           {(m.status === 'held' || m.status === 'minuted') && <Button size="sm" onClick={() => openDocument(docs.minutesDoc(oc, m.id), 'minutes')}>Print minutes</Button>}
           {m.status === 'minuted' && emailEnabled && <Button size="sm" onClick={() => doSend('minutes', { meetingId: m.id }, 'Email the minutes to every owner who agreed to email notices?')}>Email minutes</Button>}
           {m.status === 'draft' && <Button size="sm" onClick={() => setModal('edit')}>Edit</Button>}
+          {(m.status === 'held' || m.status === 'minuted') && <Button size="sm" onClick={() => setModal('reopen')}>Correct the record…</Button>}
         </div>
       )}
       {modal === 'motion' && <NewMotion via="meeting" meetingId={m.id} onClose={() => setModal(null)} />}
@@ -232,7 +235,44 @@ function MeetingCard({ m }) {
       {modal === 'held' && <HeldModal m={m} onClose={() => setModal(null)} />}
       {modal === 'minutes' && <MinutesModal m={m} onClose={() => setModal(null)} />}
       {modal === 'edit' && <EditMeeting m={m} onClose={() => setModal(null)} />}
+      {modal === 'reopen' && <ReopenMeeting m={m} onClose={() => setModal(null)} />}
     </Card>
+  );
+}
+
+/** Guided order for a general meeting: agenda → notice (14 days) → hold → votes → minutes. */
+function MeetingSteps({ m, motions, today }) {
+  const noticeBy = addDays(m.date, -STATUTORY.agmNoticeDays);
+  const held = m.status === 'held' || m.status === 'minuted';
+  const undecided = motions.filter((x) => x.status === 'open').length;
+  const steps = [
+    { label: 'Agenda & motions', done: m.status !== 'draft' || motions.length > 0, hint: motions.length ? `${motions.length} motion${motions.length === 1 ? '' : 's'}` : 'Add motions — special resolutions must be in the notice' },
+    { label: 'Send notice', done: Boolean(m.noticeSentAt), hint: m.noticeSentAt ? `Sent ${m.noticeSentAt}` : `By ${noticeBy}${today > noticeBy ? ' — too late: move the date' : ''}`, late: !m.noticeSentAt && today > noticeBy },
+    { label: 'Hold meeting', done: held, hint: held ? `Quorum ${m.quorumMet ? 'met' : 'not met'}` : `On ${m.date}: record who attended` },
+    { label: 'Record votes', done: held && !undecided, hint: held && undecided ? `${undecided} motion${undecided === 1 ? '' : 's'} to tally` : 'Votes of lots present' },
+    { label: 'Minutes', done: m.status === 'minuted', hint: m.status === 'minuted' ? 'Done — send to owners' : 'Write and distribute' },
+  ];
+  const current = steps.findIndex((x) => !x.done);
+  return (
+    <ol className="steps" aria-label="Meeting steps">
+      {steps.map((x, i) => (
+        <li key={x.label} className={x.done ? 'done' : i === current ? (x.late ? 'now late' : 'now') : ''} aria-current={i === current ? 'step' : undefined}>
+          <span className="steps-n">{x.done ? '✓' : i + 1}</span>
+          <span><strong>{x.label}</strong><span className="small muted">{x.hint}</span></span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function ReopenMeeting({ m, onClose }) {
+  const { run } = useOc();
+  const [reason, setReason] = useState('');
+  return (
+    <FormModal title="Correct the meeting record" onClose={onClose} submitLabel="Reopen for correction" danger onSubmit={() => run('reopenMeeting', { id: m.id, reason })}>
+      <p className="field-wide">This puts the meeting back to “notice sent” so attendance and votes can be entered again. The original record and your reason are kept in the meeting history. It is not allowed once a resolution from this meeting has been relied on — record a new resolution instead.</p>
+      <Field label="Why is the record being corrected?" wide><Textarea value={reason} onChange={setReason} rows={3} /></Field>
+    </FormModal>
   );
 }
 

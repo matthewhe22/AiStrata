@@ -124,6 +124,7 @@ function AdminLevies() {
       <PageHeader title="Levies & arrears" sub={<>Fees are shared by lot liability <Ref>s 28</Ref>. Fee notice → 28 days <Ref>s 31</Ref> → final notice <Ref>s 32</Ref> → VCAT <Ref>s 163</Ref>.</>}
         actions={isAdmin(role) && <>
           {budget?.status === 'approved' && !raised && <Button kind="primary" onClick={() => setModal({ type: 'raise' })}>Raise FY {fy.label} fees</Button>}
+          {live.some((l) => !l.interest && l.issueDate <= today && outstandingCents(l) > 0 && !(l.notices || []).some((n) => n.type === 'fee')) && <Button kind="primary" onClick={() => setModal({ type: 'bulknotice' })}>Fee notices for all lots…</Button>}
           {live.length > 0 && <Button onClick={() => setModal({ type: 'bank' })}>Import bank statement</Button>}
           <Button onClick={() => setModal({ type: 'special' })}>Special levy</Button>
         </>} />
@@ -145,6 +146,7 @@ function AdminLevies() {
               {b.creditCents > 0 && <div className="lotcard-n"><span>Credit held</span><Money cents={b.creditCents} /></div>}
               {isAdmin(role) && <div className="row wrap" style={{ marginTop: 8 }}>
                 {b.creditCents > 0 && b.balanceCents > 0 && <Button size="sm" kind="primary" onClick={() => run('applyCredit', { lotId: lot.id }).catch((e) => toast(e.message, 'err'))}>Apply credit</Button>}
+                {b.balanceCents > 0 && <Button size="sm" kind="primary" onClick={() => setModal({ type: 'lotpay', lotId: lot.id })}>Record payment…</Button>}
                 <Button size="sm" onClick={() => setModal({ type: 'credit', lotId: lot.id })}>Paid in advance…</Button>
                 {(oc.credits || []).some((c) => c.lotId === lot.id && c.amountCents - c.applied.reduce((n, a) => n + a.amountCents, 0) - c.refunded.reduce((n, r) => n + r.amountCents, 0) > 0) && <Button size="sm" onClick={() => setModal({ type: 'refund', lotId: lot.id })}>Refund credit</Button>}
               </div>}
@@ -187,6 +189,8 @@ function AdminLevies() {
       {modal?.type === 'bank' && <BankImportModal onClose={() => setModal(null)} />}
       {modal?.type === 'special' && <SpecialLevyModal onClose={() => setModal(null)} />}
       {modal?.type === 'waiver' && <WaiverModal levy={modal.levy} onClose={() => setModal(null)} />}
+      {modal?.type === 'bulknotice' && <BulkNoticeModal onClose={() => setModal(null)} />}
+      {modal?.type === 'lotpay' && <LotPaymentModal lotId={modal.lotId} onClose={() => setModal(null)} />}
       {modal?.type === 'recovery' && <RecoveryModal lotId={modal.lotId} onClose={() => setModal(null)} />}
       {modal?.type === 'payments' && (
         <FormModal title="Payments received" submitLabel="Close" onClose={() => setModal(null)} onSubmit={async () => {}}>
@@ -218,6 +222,70 @@ function RecoveryModal({ lotId, onClose }) {
       {type && !options.length && <p className="callout field-wide">No {type} “legal” resolution is in force yet. Create one in Meetings &amp; votes (template: “Apply to VCAT to recover fees”).</p>}
       <Field label="Date lodged with VCAT"><Input type="date" value={f.date} onChange={s('date')} /></Field>
       <Field label="VCAT reference (optional)"><Input value={f.ref} onChange={s('ref')} /></Field>
+    </FormModal>
+  );
+}
+
+/** Give fee notices for every lot with fees issued but not yet noticed: email where agreed, print the rest. */
+function BulkNoticeModal({ onClose }) {
+  const { oc, run, send, today, emailEnabled, toast } = useOc();
+  const groups = oc.lots.map((lot) => {
+    const levies = oc.levies.filter((l) => l.lotId === lot.id && !l.voided && !l.interest && l.issueDate <= today && outstandingCents(l) > 0 && !(l.notices || []).some((n) => n.type === 'fee'));
+    return { lot, levies, rec: noticeRecipients(oc, lot.id), cents: levies.reduce((n, l) => n + outstandingCents(l), 0) };
+  }).filter((g) => g.levies.length);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState({});
+  const emailable = groups.filter((g) => !g.rec.needsPost && g.rec.emails.length && emailEnabled);
+  const postal = groups.filter((g) => !emailable.includes(g));
+  const emailAll = async () => {
+    setBusy(true);
+    for (const g of emailable) {
+      if (done[g.lot.id]) continue;
+      try { await send('fee', { lotId: g.lot.id, levyIds: g.levies.map((l) => l.id) }); setDone((x) => ({ ...x, [g.lot.id]: 'emailed' })); } catch (e) { toast(`${lotLabel(oc, g.lot.id)}: ${e.message}`, 'err'); }
+    }
+    setBusy(false);
+  };
+  const recordPosted = async () => {
+    setBusy(true);
+    for (const g of postal) {
+      if (done[g.lot.id]) continue;
+      try { await run('recordNotice', { type: 'fee', levyIds: g.levies.map((l) => l.id), date: today, method: 'post' }); setDone((x) => ({ ...x, [g.lot.id]: 'posted' })); } catch (e) { toast(`${lotLabel(oc, g.lot.id)}: ${e.message}`, 'err'); }
+    }
+    setBusy(false);
+  };
+  return (
+    <FormModal title="Fee notices for all lots" wide onClose={onClose} submitLabel="Close" onSubmit={async () => {}}>
+      <p className="field-wide">Each lot gets a fee notice in the approved form with at least 28 days to pay <Ref>s 31</Ref>. Owners who agreed to email notices can be emailed now; the others need a printed copy posted or handed to them.</p>
+      <div className="field-wide">
+        <Table rows={groups} cols={[
+          { h: 'Lot', r: (g) => lotLabel(oc, g.lot.id) },
+          { h: 'Fees', n: true, r: (g) => fmtMoney(g.cents) },
+          { h: 'How', r: (g) => (emailable.includes(g) ? `Email (${g.rec.emails.length})` : 'Post / by hand') },
+          { h: '', r: (g) => (done[g.lot.id] ? <Badge status="paid">{done[g.lot.id] === 'emailed' ? 'Emailed' : 'Recorded'}</Badge>
+            : !emailable.includes(g) && <Button size="sm" onClick={() => openDocument(docs.feeNotice(oc, g.lot.id, g.levies.map((l) => l.id), { date: today }), `fee-notice-lot-${g.lot.number}`)}>Print</Button>) },
+        ]} />
+      </div>
+      <div className="row wrap field-wide">
+        {emailable.length > 0 && <Button kind="primary" disabled={busy} onClick={emailAll}>{busy ? 'Working…' : `Email ${emailable.length} notice${emailable.length === 1 ? '' : 's'} now`}</Button>}
+        {postal.length > 0 && <Button disabled={busy} onClick={recordPosted}>Record {postal.length} printed notice{postal.length === 1 ? '' : 's'} as posted today</Button>}
+      </div>
+      {!emailEnabled && <p className="muted small field-wide">Email sending isn't switched on for this portal yet — print each notice and send it yourself.</p>}
+    </FormModal>
+  );
+}
+
+function LotPaymentModal({ lotId, onClose }) {
+  const { oc, run, today } = useOc();
+  const owing = oc.levies.filter((l) => l.lotId === lotId && !l.voided && l.issueDate <= today).reduce((n, l) => n + outstandingCents(l), 0);
+  const [f, setF] = useState({ amount: (owing / 100).toFixed(2), date: today, method: 'bank transfer', ref: `LOT${oc.lots.find((l) => l.id === lotId)?.number || ''}` });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <FormModal title={`Record payment — ${lotLabel(oc, lotId)}`} onClose={onClose} submitLabel="Record payment" onSubmit={() => run('recordLotPayment', { lotId, ...f })}>
+      <p className="muted field-wide">Owing now {fmtMoney(owing)}. The payment is applied to the oldest unpaid fees first; anything extra is held as a credit for the next fees. Each part is added to the cash book.</p>
+      <Field label="Amount ($)"><Input value={f.amount} onChange={s('amount')} inputMode="decimal" /></Field>
+      <Field label="Date received"><Input type="date" value={f.date} onChange={s('date')} /></Field>
+      <Field label="Method"><Select value={f.method} onChange={s('method')} options={['bank transfer', 'BPAY', 'cheque', 'cash']} /></Field>
+      <Field label="Bank reference"><Input value={f.ref} onChange={s('ref')} /></Field>
     </FormModal>
   );
 }

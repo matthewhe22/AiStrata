@@ -955,3 +955,22 @@ test('owner payment reminders: opt-in, a week before the due date and once when 
   assert.equal(oc.ownerPaymentReminders(t.get(), '2026-06-27').length, 0);
   assert.equal(oc.ownerPaymentReminders(t.get(), '2026-07-05')[0].kind, 'overdue');
 });
+
+test('a lot payment is applied to the oldest fees first, with any extra held as credit', () => {
+  const t = threeLotOc();
+  const b = approvedBudget(t);
+  t.run('raiseFees', { budgetId: b }, admin('2026-06-01'));
+  const lotId = t.ids[0];
+  const issued = t.get().levies.filter((l) => l.lotId === lotId && l.issueDate <= '2026-09-10');
+  const owing = issued.reduce((n, l) => n + l.amountCents, 0);
+  t.run('recordLotPayment', { lotId, amount: ((owing + 5000) / 100).toFixed(2), date: '2026-09-10' }, admin('2026-09-10'));
+  const o = t.get();
+  assert.ok(o.levies.filter((l) => l.lotId === lotId && l.issueDate <= '2026-09-10').every((l) => oc.outstandingCents(l) === 0));
+  assert.equal(oc.lotCreditCents(o, lotId), 5000);
+  // A part payment goes to the earliest-due fee.
+  const t2 = threeLotOc();
+  t2.run('raiseFees', { budgetId: approvedBudget(t2) }, admin('2026-06-01'));
+  t2.run('recordLotPayment', { lotId: t2.ids[1], amount: '10.00', date: '2026-06-10' }, admin('2026-06-10'));
+  const first = t2.get().levies.filter((l) => l.lotId === t2.ids[1]).sort((a, c) => (a.dueDate < c.dueDate ? -1 : a.dueDate > c.dueDate ? 1 : a.fund === 'admin' ? -1 : 1))[0];
+  assert.equal(oc.paidCents(first), 1000);
+});

@@ -463,6 +463,30 @@ const handlers = {
     return { summary: `Refunded ${fmtMoney(amountCents)} credit to ${lotLabel(oc, c.lotId)}` };
   },
 
+  /**
+   * One payment from a lot owner, allocated to that lot's oldest unpaid fees first (interest
+   * charges last); anything left over is held as a credit (fees paid in advance).
+   */
+  recordLotPayment(oc, p, ctx) {
+    const lot = find(oc.lots, p.lotId, 'Lot');
+    let left = money(p.amount, 'Payment amount', { allowZero: false });
+    const at = optDate(p.date, 'Payment date') || ctx.today;
+    assert(at <= ctx.today, 'Payment date cannot be in the future');
+    const method = ['bank transfer', 'BPAY', 'cheque', 'cash'].includes(p.method) ? p.method : 'bank transfer';
+    const open = oc.levies.filter((l) => l.lotId === lot.id && !l.voided && outstandingCents(l) > 0 && l.issueDate <= at)
+      .sort((a, b) => (Boolean(a.interest) - Boolean(b.interest)) || (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : a.fund === 'admin' ? -1 : 1));
+    let paid = 0;
+    let count = 0;
+    for (const levy of open) {
+      if (left <= 0) break;
+      const take = Math.min(left, outstandingCents(levy));
+      handlers.recordPayment(oc, { levyId: levy.id, amount: (take / 100).toFixed(2), date: at, method, ref: p.ref }, ctx);
+      left -= take; paid += take; count += 1;
+    }
+    if (left > 0) handlers.recordCredit(oc, { lotId: lot.id, amount: (left / 100).toFixed(2), date: at, ref: p.ref }, ctx);
+    return { summary: `Recorded ${fmtMoney(paid + left)} from ${lotLabel(oc, lot.id)}${count ? ` against ${count} fee${count === 1 ? '' : 's'}` : ''}${left > 0 ? ` — ${fmtMoney(left)} held as credit` : ''}` };
+  },
+
   /** Bank import: several payments at once, all or nothing. */
   recordPayments(oc, p, ctx) {
     const entries = Array.isArray(p.entries) ? p.entries : [];
