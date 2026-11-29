@@ -11,13 +11,16 @@
 
 import { STATUTORY, CERT_FEES, feeCapCents } from './law.js';
 import {
-  clone, newId, toCents, assert, OcError, todayIso, financialYear, addDays, addMonths, sum, allocate, fmtMoney,
+  clone, newId, toCents, assert, OcError, todayIso, isIsoDate, financialYear, addDays, addMonths, sum, allocate, fmtMoney,
 } from './util.js';
 import { lotById, tierOf, lotLabel, normalizeOc, budgetFor, budgetTotals, currentFy } from './model.js';
 import { planLevyRun, materialiseLevyRun, outstandingCents, levyStatus, inArrears, creditLeftCents, interestCents, feeNoticeOf } from './levies.js';
 import { tally, quorum, inForce, satisfiesType, inArrearsForVote } from './voting.js';
 
 // Commands any member (lot owner) may run — always as their own lot. Everything else needs 'admin'.
+// Commands only the server itself may run (email log, digests) — never from /api/oc/action.
+export const SYSTEM_COMMANDS = new Set(['recordEmailsSent', 'recordDigest']);
+
 const OWNER_COMMANDS = new Set(['castVote', 'reportMaintenance', 'raiseDispute', 'addRepairPhoto', 'requestApproval', 'completeObligation']);
 
 // Size limits keep one member from growing the OC document without bound.
@@ -32,7 +35,7 @@ export const MOTION_CATEGORIES = ['budget', 'expenditure', 'levy', 'interest', '
 const str = (v, max = 2000) => String(v ?? '').trim().slice(0, max);
 const date = (v, label) => {
   const s = str(v, 10);
-  assert(/^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)), `${label || 'Date'} must be a date (YYYY-MM-DD)`);
+  assert(isIsoDate(s) && s >= '1900-01-01' && s <= '2199-12-31', `${label || 'Date'} must be a real date (YYYY-MM-DD)`);
   return s;
 };
 const optDate = (v, label) => (v ? date(v, label) : '');

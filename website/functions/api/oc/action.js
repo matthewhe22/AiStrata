@@ -11,7 +11,7 @@ export const onRequestPost = async ({ request, env }) => {
     const { ocId, version, type, payload } = body || {};
     const m = await requireMember(request, env, ocId);
     if (m.response) return m.response;
-    const limited = await rateLimit(env, `act:${m.user.id}`, m.member.role === 'admin' ? 120 : 30, 60);
+    const limited = await rateLimit(env, `act:${m.user.id}`, m.member.role === 'admin' ? 120 : 30, 60, { cheap: true });
     if (limited) return limited;
     const out = await runAction(env, m, { type, payload, version });
     if (out.conflict) {

@@ -928,3 +928,14 @@ test('owner statement of account and Schedule 1 proxy form render', () => {
   assert.match(notice, /Schedule 1—Proxy form/);
   assert.match(notice, /I confirm that I have the right to sign this proxy form on behalf of all owners of this lot\./);
 });
+
+test('batch 2: impossible dates and non-finite amounts are rejected', () => {
+  assert.equal(oc.isIsoDate('2026-02-28'), true);
+  assert.equal(oc.isIsoDate('2026-02-31'), false);
+  assert.throws(() => oc.toCents(Infinity), /valid amount/);
+  assert.throws(() => oc.toCents(1e20), /too large/);
+  assert.equal(oc.toCents(12.345), 1235);
+  const t = threeLotOc();
+  const lot = t.get().lots[0];
+  assert.throws(() => t.run('recordCredit', { lotId: lot.id, amount: '10', date: '2026-02-31' }), /real date/);
+});

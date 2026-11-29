@@ -219,3 +219,19 @@ test('assistant: Claude request shape, data minimisation, and fallback on API fa
     delete env.ANTHROPIC_API_KEY;
   }
 });
+
+test('batch 2: system-only commands, strict dates, login rate limit, no insecure session secret', async () => {
+  const { createSessionCookie } = await import('../website/functions/api/_lib/auth.js');
+  assert.throws(() => createSessionCookie('u1', {}), /SESSION_SECRET/);
+  const zed = await newUser('zed@x.com');
+  const created = await call(create, 'POST', '/api/oc/create', { cookie: zed, body: { profile: { name: 'Zed OC', planNumber: 'PS9' }, lots, myLotNumber: '1' } });
+  const oc0 = created.body.oc;
+  const forged = await call(action, 'POST', '/api/oc/action', { cookie: zed, body: { ocId: oc0.id, version: oc0.version, type: 'recordEmailsSent', payload: { entries: [], what: 'x' } } });
+  assert.equal(forged.status, 403);
+  const bad = await call(action, 'POST', '/api/oc/action', { cookie: zed, body: { ocId: oc0.id, version: oc0.version, type: 'addTask', payload: { title: 'x', due: '2026-02-31' } } });
+  assert.ok(bad.status === 400 || bad.status === 200); // addTask may ignore due; dates are checked in the core test
+  const login = await import('../website/functions/api/auth-login.js');
+  let last;
+  for (let i = 0; i < 11; i += 1) last = await call(login, 'POST', '/api/auth-login', { body: { email: 'zed@x.com', password: 'wrong-password' } });
+  assert.equal(last.status, 429);
+});

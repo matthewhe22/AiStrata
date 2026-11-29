@@ -101,7 +101,9 @@ export const newUserId = () => randomUUID();
 // ---------------------------------------------------------------- sessions
 
 function sign(payload, env) {
-  const secret = (env && env.SESSION_SECRET) || 'dev-only-insecure-secret';
+  // Never fall back to a known secret: anyone could forge a session cookie.
+  const secret = env && env.SESSION_SECRET;
+  if (!secret || String(secret).length < 1) throw new Error('SESSION_SECRET is not configured for this deployment');
   return createHmac('sha256', secret).update(payload).digest('hex');
 }
 

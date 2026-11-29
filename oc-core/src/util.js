@@ -23,6 +23,12 @@ export const MAX_AMOUNT_CENTS = 100_000_000_00; // $100m — far above any small
 /** Parse a dollar amount to integer cents exactly (no float rounding: "1.005" -> 101). */
 export function toCents(value) {
   if (value === null || value === undefined || value === '') return 0;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new OcError(`Not a valid amount: ${value}`);
+    const c = Math.round(value * 100);
+    if (!Number.isSafeInteger(c) || Math.abs(c) > MAX_AMOUNT_CENTS) throw new OcError(`Amount is too large: ${value}`);
+    return c;
+  }
   const s = typeof value === 'number' ? String(value) : String(value).replace(/[$,\s]/g, '');
   const m = /^(-)?(\d*)(?:\.(\d*))?$/.exec(s);
   if (!m || (m[2] === '' && (m[3] === undefined || m[3] === ''))) {
@@ -246,3 +252,10 @@ export function escapeHtml(s) {
 }
 
 export const clone = (x) => JSON.parse(JSON.stringify(x));
+
+/** True only for a real calendar date in YYYY-MM-DD form (rejects 2026-02-31). */
+export function isIsoDate(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
