@@ -611,13 +611,18 @@ function ReconcileModal({ onClose }) {
 }
 
 function TaxTab() {
-  const { oc, today } = useOc();
+  const { oc, today, role, run, toast } = useOc();
   const [fyLabel, setFy] = useState(currentFy(oc, today).label);
   const fys = [...new Set([currentFy(oc, today).label, ...oc.budgets.map((b) => b.fy)])].sort().reverse();
   // The FY starting in the label's first year: the day after that year's FY end date.
   const period = financialYear(fyLabel.includes('-') ? addDays(`${fyLabel.slice(0, 4)}-${oc.settings.fyEnd}`, 1) : `${fyLabel}-01-01`, oc.settings.fyEnd);
   const t = taxSummary(oc, period);
-  const rows = (list) => (list.length ? list.map((r) => <li key={r.category} className="row between"><span>{r.category}</span><Money cents={r.amountCents} /></li>) : <li className="muted">None</li>);
+  const classify = (category, kind) => run('updateSettings', { taxCategory: { category, kind } }).catch((e) => toast(e.message, 'err'));
+  const kindSelect = (r, kind) => isAdmin(role) && (
+    <select className="inp inp-sm" aria-label={`Treat ${r.category} as`} value={kind} onChange={(e) => classify(r.category, e.target.value)}>
+      <option value="mutual">Member income</option><option value="nonMutual">Outside income</option><option value="check">Not sure</option>
+    </select>);
+  const rows = (list, kind) => (list.length ? list.map((r) => <li key={r.category} className="row between wrap"><span>{r.category}</span><span className="row"><Money cents={r.amountCents} />{kindSelect(r, kind)}</span></li>) : <li className="muted">None</li>);
   return (
     <>
       <div className="row between wrap"><p className="muted small">A summary for your treasurer or accountant — general information, not tax advice.</p>
@@ -629,9 +634,10 @@ function TaxTab() {
         <Stat label="GST turnover" value={fmtMoney(t.gst.turnoverCents)} sub={t.gst.registered ? 'Registered for GST' : `Registration needed from ${fmtMoney(t.gst.thresholdCents)}`} tone={t.gst.near ? 'amber' : undefined} />
       </div>
       <div className="grid2">
-        <Card title="Outside (non-mutual) income"><ul className="facts">{rows(t.nonMutual)}</ul></Card>
-        <Card title="Income to check"><ul className="facts">{rows(t.check)}</ul></Card>
+        <Card title="Outside (non-mutual) income"><ul className="facts">{rows(t.nonMutual, 'nonMutual')}</ul></Card>
+        <Card title="Income to check"><ul className="facts">{rows(t.check, 'check')}</ul>{t.check.length > 0 && isAdmin(role) && <p className="muted small">Once you (or your accountant) decide how a category is treated, choose it here — the portal remembers it.</p>}</Card>
       </div>
+      {t.mutual.length > 0 && <Card title="Member (mutual) income"><ul className="facts">{rows(t.mutual, 'mutual')}</ul></Card>}
       <Card title="What this means">
         <ul className="facts">
           <li>An owners corporation is generally taxed like a company, but money from its own members (fees and levies) is usually <strong>mutual income</strong> and not taxable.</li>

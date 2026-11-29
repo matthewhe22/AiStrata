@@ -162,9 +162,12 @@ export function taxSummary(oc, period) {
     for (const t of inYear.filter(test)) m.set(t.category, (m.get(t.category) || 0) + t.amountCents);
     return [...m.entries()].map(([category, amountCents]) => ({ category, amountCents }));
   };
-  const mutual = group((t) => MUTUAL.test(t.category));
-  const nonMutual = group((t) => !MUTUAL.test(t.category) && NON_MUTUAL.test(`${t.category} ${t.description || ''}`));
-  const check = group((t) => !MUTUAL.test(t.category) && !NON_MUTUAL.test(`${t.category} ${t.description || ''}`));
+  // The treasurer can classify a category once (settings.taxCategories); otherwise a guess by name.
+  const set = oc.settings.taxCategories || {};
+  const kindOf = (t) => set[t.category] || (MUTUAL.test(t.category) ? 'mutual' : NON_MUTUAL.test(`${t.category} ${t.description || ''}`) ? 'nonMutual' : 'check');
+  const mutual = group((t) => kindOf(t) === 'mutual');
+  const nonMutual = group((t) => kindOf(t) === 'nonMutual');
+  const check = group((t) => kindOf(t) === 'check');
   const turnover = sum(inYear, (t) => t.amountCents - (t.gstCents || 0));
   return {
     fy,

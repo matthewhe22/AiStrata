@@ -219,7 +219,9 @@ export function feeNotice(oc, lotId, levyIds, { date = todayIso(), includeArrear
 
 export function finalNotice(oc, lotId, levyIds, { date = todayIso() } = {}) {
   const lot = lotById(oc, lotId);
-  const levies = oc.levies.filter((l) => levyIds.includes(l.id) && l.lotId === lotId).sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1));
+  // Interest already posted as a charge on these fees is listed with them (s 32: fees, charges and interest).
+  const levies = oc.levies.filter((l) => l.lotId === lotId && !l.voided && (levyIds.includes(l.id) || (l.interest && levyIds.includes(l.parentLevyId) && outstandingCents(l) > 0)))
+    .sort((a, b) => (Boolean(a.interest) - Boolean(b.interest)) || (a.dueDate < b.dueDate ? -1 : 1));
   const principal = sum(levies, outstandingCents);
   const interest = sum(levies, (l) => interestCents(oc, l, date));
   const pi = oc.settings.penaltyInterest || {};
