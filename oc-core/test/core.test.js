@@ -994,3 +994,29 @@ test('money controls: bank reconciliation, budget overruns and the tax summary',
   t.run('addTransaction', { type: 'expense', date: '2026-08-05', category: cat, amount: String(lines[0].amountCents / 100 * 2), payee: 'Supplier', approval: 'OC resolution' }, admin('2026-08-06'));
   assert.ok(oc.budgetOverruns(t.get(), '2026-08-06').some((o) => o.category === cat));
 });
+
+test('s 78(4): a challenged interim resolution takes effect if confirmed, or 28 days after the SGM notice if no meeting is held', () => {
+  const base = { status: 'interim', effectiveFrom: '2026-12-29' };
+  assert.equal(oc.inForce({ ...base }, '2026-12-29'), true);
+  const challenged = { ...base, challenged: { noticeAt: '2026-12-10' } };
+  assert.equal(oc.inForce(challenged, '2026-12-29'), false);
+  assert.equal(oc.inForce(challenged, '2027-01-07'), true); // 28 days after the SGM notice
+  assert.equal(oc.inForce({ ...base, challenged: { noticeAt: '2026-12-10', outcome: 'not_confirmed', decidedAt: '2026-12-20' } }, '2027-02-01'), false);
+  assert.equal(oc.inForce({ ...base, challenged: { noticeAt: '2026-12-10', outcome: 'confirmed', decidedAt: '2026-12-20' } }, '2026-12-20'), true);
+});
+
+test('posted interest appears on the final notice; the treasurer can classify income for tax', () => {
+  const t = threeLotOc();
+  const b = approvedBudget(t);
+  t.get().settings.penaltyInterest = { enabled: true, rate: 10 };
+  t.run('raiseFees', { budgetId: b }, admin('2026-06-01'));
+  const q1 = t.get().levies.find((l) => l.lotId === t.ids[2] && l.fund === 'admin' && l.period.index === 1);
+  t.run('recordNotice', { type: 'fee', levyIds: [q1.id], date: '2026-06-03' }, admin('2026-06-03'));
+  t.run('chargeInterest', { levyId: q1.id }, admin('2026-07-20'));
+  const html = oc.docs.finalNotice(t.get(), t.ids[2], [q1.id], { date: '2026-07-20' });
+  assert.match(html, /Interest on overdue fees \(s 29\)/);
+  t.run('addTransaction', { type: 'income', date: '2026-08-01', category: 'Laundry rebate', amount: '40', payee: 'X' }, admin('2026-08-02'));
+  assert.equal(oc.taxSummary(t.get(), '2026-08-01').checkCents, 4000);
+  t.run('updateSettings', { taxCategory: { category: 'Laundry rebate', kind: 'nonMutual' } });
+  assert.equal(oc.taxSummary(t.get(), '2026-08-01').nonMutualCents, 4000);
+});

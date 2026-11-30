@@ -155,14 +155,24 @@ export function tally(oc, motion, { present = null, today = null } = {}) {
  * Is a decided motion in force on `today`?
  *  - passed: yes
  *  - interim (s 78): from 29 days after, unless a special general meeting was called
- *    in that time (then only if confirmed — recorded as `challenged`)
+ *    in that time — then only if confirmed there, or (if that meeting is not held within
+ *    28 days of its notice) at the end of those 28 days (s 78(4)(b)–(c))
  *  - interim_special (s 97): from 29 days after, unless petitioned by > 25% of votes
  */
 export function inForce(motion, today) {
   if (!motion) return false;
   if (motion.status === 'passed') return true;
   if ((motion.status === 'interim' || motion.status === 'interim_special') && motion.effectiveFrom) {
-    return today >= motion.effectiveFrom && !motion.challenged && !motion.petition?.upheld;
+    if (motion.petition?.upheld) return false;
+    const c = motion.challenged;
+    if (c) {
+      // s 78(4)(b): only if confirmed at the special general meeting (held within 28 days of
+      // its notice); s 78(4)(c): if that meeting is not held in time, at the end of the 28 days.
+      if (c.outcome === 'confirmed') return today >= c.decidedAt;
+      if (c.outcome === 'not_confirmed') return false;
+      return today >= addDays(c.noticeAt, 28);
+    }
+    return today >= motion.effectiveFrom;
   }
   return false;
 }

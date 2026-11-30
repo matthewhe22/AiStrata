@@ -194,6 +194,16 @@ const handlers = {
     if ('feeFrequency' in p) { assert(['annual', 'half-yearly', 'quarterly', 'monthly'].includes(p.feeFrequency), 'Unknown frequency'); s.feeFrequency = p.feeFrequency; }
     if ('insuranceReminderDays' in p) s.insuranceReminderDays = Math.max(7, Math.min(120, Number(p.insuranceReminderDays) || 45));
     for (const k of ['auditOptIn', 'maintenancePlanOptIn', 'remindersEnabled', 'ownerPaymentReminders']) if (k in p) s[k] = Boolean(p[k]);
+    if (p.taxCategory) {
+      const cat = str(p.taxCategory.category, 80);
+      assert(cat && !['__proto__', 'constructor', 'prototype'].includes(cat), 'Choose a category');
+      const kind = p.taxCategory.kind;
+      assert(['mutual', 'nonMutual', 'check'].includes(kind), 'Choose member income, outside income or check');
+      const map = { ...(s.taxCategories || {}) };
+      if (kind === 'check') delete map[cat]; else map[cat] = kind;
+      assert(Object.keys(map).length <= 100, 'Too many category settings');
+      s.taxCategories = map;
+    }
     if (p.penaltyInterest) {
       const pi = { enabled: Boolean(p.penaltyInterest.enabled), rate: Number(p.penaltyInterest.rate) || 0, resolutionId: p.penaltyInterest.resolutionId || null };
       assert(pi.rate >= 0 && pi.rate <= STATUTORY.penaltyInterestMaxRate, `Penalty interest cannot exceed the Penalty Interest Rates Act rate (${STATUTORY.penaltyInterestMaxRate}% p.a.) — s 29`);
@@ -585,6 +595,10 @@ const handlers = {
     assert(at <= ctx.today, 'The application date cannot be in the future');
     const levies = oc.levies.filter((l) => l.lotId === lot.id && !l.voided && !l.recovery && levyStatus(oc, l, at).stage === 'vcat_eligible');
     assert(levies.length, `${lotLabel(oc, lot.id)} has no fees at the VCAT stage — a final notice must have expired unpaid (s 32)`);
+    // Interest already posted as a charge on these fees is part of the claim too.
+    const ids = new Set(levies.map((l) => l.id));
+    const charges = oc.levies.filter((l) => l.interest && !l.voided && !l.recovery && ids.has(l.parentLevyId) && outstandingCents(l) > 0);
+    levies.push(...charges);
     const claim = sum(levies, (l) => outstandingCents(l) + interestCents(oc, l, at));
     const type = proceedingsResolutionType(oc, claim, at);
     let resolutionId = null;
@@ -898,6 +912,18 @@ const handlers = {
     assert(noticeAt < mo.effectiveFrom, 'The special general meeting must be called within 29 days of the resolution');
     mo.challenged = { noticeAt, meetingId: p.meetingId || null };
     return { summary: `Interim resolution “${mo.title}” referred to a special general meeting` };
+  },
+
+  /** s 78(4)(b): the special general meeting confirmed (or did not confirm) the interim resolution. */
+  resolveInterimChallenge(oc, p, ctx) {
+    const mo = find(oc.motions, p.motionId, 'Motion');
+    assert(mo.challenged && !mo.challenged.outcome, 'This interim resolution is not awaiting a special general meeting');
+    assert(['confirmed', 'not_confirmed'].includes(p.outcome), 'Choose whether the meeting confirmed the resolution');
+    const at = optDate(p.date, 'Meeting date') || ctx.today;
+    assert(at <= ctx.today, 'The meeting date cannot be in the future');
+    assert(at <= addDays(mo.challenged.noticeAt, 28), `The meeting had to be held within 28 days of its notice (by ${addDays(mo.challenged.noticeAt, 28)}). It was not, so the interim resolution took effect at the end of that period (s 78(4)(c)).`);
+    mo.challenged = { ...mo.challenged, outcome: p.outcome, decidedAt: at };
+    return { summary: `“${mo.title}” ${p.outcome === 'confirmed' ? 'confirmed' : 'not confirmed'} at the special general meeting (s 78(4))` };
   },
 
   withdrawMotion(oc, p) {
@@ -1454,7 +1480,9 @@ export function standardAgmAgenda(oc, meetingDate = todayIso()) {
   ];
   if (tierOf(oc) <= 3) items.push('Elect the committee (s 71(2)(a))');
   else items.push('Decide whether to elect a committee (optional for tier 4)');
+  items.push('Appointment of a manager, if the OC wants one (s 71(2)(b))');
   items.push('Any delegations to the committee or office holders (s 71(2)(g))');
+  if (tierOf(oc) >= 4) items.push('Decide whether to have the financial statements audited or independently reviewed (optional, s 35(5))');
   const since = addMonths(meetingDate, -15);
   if (oc.valuations.some((v) => v.date >= since)) items.push('Table the valuer’s report received since the last general meeting (s 65(3))');
   if (oc.levies.some((l) => l.interestWaiver && l.interestWaiver.at >= since)) items.push('Report on decisions to waive or not waive interest (s 29(4))');

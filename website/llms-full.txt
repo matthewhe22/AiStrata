@@ -8,13 +8,13 @@
 ## How to run a self-managed owners corporation in Victoria
 URL: https://strataflow.work/guides/self-managed-owners-corporation-victoria
 
-A Victorian owners corporation with 3 to 9 lots (tier 4) does not need a manager (s 119), but its lot owners must hold an AGM at least every 15 months (s 69) with 14 days' notice (s 72), set a budget and fees by lot liability (s 23, s 28), give fee notices in the approved form (s 31), insure the buildings and hold at least $20 million public liability (s 59, s 60), value the buildings every 5 years (s 65), keep a register and records for 7 years (s 145, s 147), issue OC certificates within 10 business days (s 151) and follow Part 10 for breaches. Two-lot owners corporations (tier 5) are exempt from most of these (s 7A).
+A Victorian owners corporation with 3 to 9 lots (tier 4) does not need a manager (s 119), but its lot owners must hold an AGM in any year the OC receives or pays out money, no more than 15 months apart (s 69) with 14 days' notice (s 72), set a budget and fees by lot liability (s 23, s 28), give fee notices in the approved form (s 31), insure the buildings and hold at least $20 million public liability (s 59, s 60(3)), value the buildings every 5 years (s 65), keep a register and records for 7 years (s 145, s 147), issue OC certificates within 10 business days (s 151) and follow Part 10 for breaches. Two-lot owners corporations (tier 5) are exempt from most of these (s 7A).
 
 Q: Can an owners corporation in Victoria be run without a manager?
 A: Yes. Only tier 1 owners corporations (more than 100 occupiable lots) must appoint a manager (s 119). Smaller owners corporations can be run by their lot owners, who must still meet the Act’s obligations.
 
 Q: What insurance must a 3-lot owners corporation have?
-A: Reinstatement and replacement building insurance (s 59), public liability insurance of at least $20 million (s 60), and a building valuation at least every 5 years (s 65).
+A: Reinstatement and replacement building insurance (s 59), public liability insurance of at least $20 million (s 60(3)), and a building valuation at least every 5 years (s 65).
 
 ## Owners corporation fee notices in Victoria
 URL: https://strataflow.work/guides/owners-corporation-fee-notice-victoria
@@ -39,13 +39,13 @@ A: No. Tier 5 (two-lot) owners corporations are exempt from sections 31 and 32 (
 ## Running an owners corporation AGM in Victoria
 URL: https://strataflow.work/guides/owners-corporation-agm-victoria
 
-A Victorian owners corporation with 3 or more lots must hold an annual general meeting, with no more than 15 months between AGMs (s 69). Each lot owner must get at least 14 days' written notice including the agenda, the financial statements, the proposed budget and the right to appoint a proxy (s 72). The quorum is 50% of the lots or of the lot entitlement (s 77); without a quorum the meeting can proceed but its resolutions are interim (s 78). Two-lot owners corporations are exempt (s 7A).
+A Victorian owners corporation with 3 or more lots must hold an annual general meeting in any year it receives or pays out money — in practice every year — with no more than 15 months between AGMs (s 69). Each lot owner must get at least 14 days' written notice including the agenda, the financial statements, the proposed budget and the right to appoint a proxy (s 72). The quorum is 50% of the lots or of the lot entitlement (s 77); without a quorum the meeting can proceed but its resolutions are interim (s 78). Two-lot owners corporations are exempt (s 7A).
 
 Q: How much notice is needed for an owners corporation AGM in Victoria?
 A: At least 14 days’ written notice to each lot owner, including the agenda, financial statements, proposed budget, the text of any special or unanimous resolutions, and the right to appoint a proxy (Owners Corporations Act 2006 s 72).
 
 Q: How often must an owners corporation hold an AGM?
-A: Every year, with no more than 15 months between annual general meetings (s 69). Two-lot (tier 5) owners corporations are exempt.
+A: Every year in which the owners corporation receives or pays out money (s 69(1)) — which is almost every year — with no more than 15 months between annual general meetings (s 69(2)). Two-lot (tier 5) owners corporations are exempt.
 
 Q: What is the quorum for an owners corporation meeting?
 A: 50% of the total number of lots, or if that is not reached, 50% of the total lot entitlement (s 77). Without a quorum, resolutions are interim and take effect after 29 days unless challenged (s 78).

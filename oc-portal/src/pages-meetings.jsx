@@ -160,7 +160,7 @@ function MotionCard({ mo, meeting }) {
       {mo.via === 'ballot' && <p className="muted small">Notice <D d={mo.ballot.noticeDate} /> · closes <D d={mo.ballot.closingDate} /></p>}
       <VoteRow mo={mo} meeting={meeting} />
       {preview && <p className="muted small">If counted now: <strong>{preview.result.replace('_', ' ')}</strong> — {preview.rule}</p>}
-      {mo.status !== 'open' && mo.rule && <p className="muted small">{mo.rule}{mo.effectiveFrom ? ` · takes effect ${mo.effectiveFrom}` : ''}{mo.challenged ? ' · referred to a special general meeting' : ''}</p>}
+      {mo.status !== 'open' && mo.rule && <p className="muted small">{mo.rule}{mo.effectiveFrom && !mo.challenged ? ` · takes effect ${mo.effectiveFrom}` : ''}{mo.challenged ? (mo.challenged.outcome === 'confirmed' ? ` · confirmed at the special general meeting ${mo.challenged.decidedAt}` : mo.challenged.outcome === 'not_confirmed' ? ' · not confirmed at the special general meeting — no effect' : ` · referred to a special general meeting: takes effect only if confirmed there, or on ${addDays(mo.challenged.noticeAt, 28)} if the meeting is not held by then (s 78(4))`) : ''}</p>}
       {(mo.usedFor || []).length > 0 && <p className="muted small">Used for: {mo.usedFor.map((u) => u.what).join('; ')}</p>}
       {(mo.warnings || []).map((w) => <p key={w} className="form-err small">{w}</p>)}
       {role === 'admin' && (
@@ -174,6 +174,10 @@ function MotionCard({ mo, meeting }) {
           {mo.status === 'interim_special' && emailEnabled && <Button size="sm" onClick={() => doSend('isr', { motionId: mo.id }, 'Email the s 97 notice to every owner who agreed to email notices?')}>Email s 97 notice</Button>}
           {mo.status === 'interim_special' && today < mo.effectiveFrom && <Button size="sm" onClick={() => setModal('petition')}>Record petition</Button>}
           {mo.status === 'interim' && !mo.challenged && today < mo.effectiveFrom && <Button size="sm" onClick={() => setModal('challenge')}>SGM called (s 78)</Button>}
+          {mo.status === 'interim' && mo.challenged && !mo.challenged.outcome && today <= addDays(mo.challenged.noticeAt, 28) && <>
+            <Button size="sm" kind="primary" onClick={() => run('resolveInterimChallenge', { motionId: mo.id, outcome: 'confirmed' })}>Confirmed at SGM</Button>
+            <Button size="sm" onClick={() => run('resolveInterimChallenge', { motionId: mo.id, outcome: 'not_confirmed' })}>Not confirmed</Button>
+          </>}
         </div>
       )}
       {modal === 'petition' && <PetitionModal mo={mo} onClose={() => setModal(null)} />}

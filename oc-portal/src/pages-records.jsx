@@ -569,7 +569,7 @@ function AdvanceModal({ d, onClose }) {
       </>}
       {['notice_to_rectify', 'final_notice'].includes(f.stage) && <>
         {f.stage === 'final_notice' && <Field label="What must be done to rectify it (leave blank to repeat the first notice)" wide><Textarea value={f.action} onChange={s('action')} rows={2} /></Field>}
-        <p className="field-wide muted small">The person has 28 days to fix it. {d.respondent?.kind === 'occupier' && f.stage === 'notice_to_rectify' ? 'Give a copy to the lot owner too (s 155(4)). ' : ''}<strong>Breach notices can only be given by post or in person (s 158)</strong> — print the notice from the timeline once saved; it follows the approved form.</p>
+        <p className="field-wide muted small">The person has 28 days to fix it. {d.respondent?.kind === 'occupier' && f.stage === 'notice_to_rectify' ? 'Give a copy to the lot owner too (s 155(4)). ' : ''}<strong>Give breach notices by post, by hand, in the lot's letterbox or to an occupier over 16 (s 158)</strong> — print the notice from the timeline once saved; it follows the approved form. Email is possible only to someone who has agreed to receive notices that way.</p>
       </>}
       {f.stage === 'final_decision' && <Field label="Decision"><Select value={f.finalDecision} onChange={s('finalDecision')} options={[['vcat', 'Apply to VCAT'], ['no_further_action', 'Take no further action']]} /></Field>}
       {f.stage === 'final_decision' && <p className="field-wide muted small">Give notice of the decision to the person in breach and to the complainant (s 157(3)).</p>}
@@ -609,9 +609,9 @@ export function DocumentsPage() {
 function HandoverCard() {
   const { oc, run, today, toast } = useOc();
   const [open, setOpen] = useState(false);
-  const recent = !oc.profile.registeredDate || oc.profile.registeredDate >= addDays(today, -730);
   const done = FIRST_MEETING_HANDOVER.filter(([k]) => oc.completions?.[`handover-${k}`]);
-  if (!recent && done.length === 0) return null;
+  // Shown for every OC (an older OC may never have received the developer's documents);
+  // hidden once everything is ticked.
   if (done.length === FIRST_MEETING_HANDOVER.length && !open) return null;
   const mark = async (k, title) => {
     try { await run('completeObligation', { key: `handover-${k}`, title, note: `Received from the developer ${today}` }); } catch (e) { toast(e.message, 'err'); }
@@ -798,7 +798,7 @@ export function SettingsPage() {
         <Field label="Fee unit year"><Input value={set.feeUnitYear} onChange={(v) => setSet((x) => ({ ...x, feeUnitYear: v }))} /></Field>
         <Field label="Insurance reminder (days before expiry)"><Input value={set.insuranceReminderDays} onChange={(v) => setSet((x) => ({ ...x, insuranceReminderDays: v }))} /></Field>
         <div className="field-wide">
-          <Check checked={set.auditOptIn} onChange={(v) => setSet((x) => ({ ...x, auditOptIn: v }))} label="We have resolved to have our accounts audited or reviewed (optional, s 35)" />
+          <Check checked={set.auditOptIn} onChange={(v) => setSet((x) => ({ ...x, auditOptIn: v }))} label="The AGM resolved to have our financial statements audited or independently reviewed (optional for tiers 4–5, s 35(5))" />
           <Check checked={set.maintenancePlanOptIn} onChange={(v) => setSet((x) => ({ ...x, maintenancePlanOptIn: v }))} label="We keep a maintenance plan (optional, s 36)" />
           <Check checked={set.remindersEnabled} onChange={(v) => setSet((x) => ({ ...x, remindersEnabled: v }))} label="Email administrators reminders when something is overdue or due within a week" />
           <Check checked={set.ownerPaymentReminders} onChange={(v) => setSet((x) => ({ ...x, ownerPaymentReminders: v }))} label="Email owners a friendly payment reminder a week before fees are due, and once if they are 3 days overdue (only owners who agreed to email notices)" />

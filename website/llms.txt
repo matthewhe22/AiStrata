@@ -42,13 +42,13 @@ Key rules for a 3-lot owners corporation in Victoria (Owners Corporations Act 20
 
 - Tier: 3 to 9 occupiable lots is tier 4; two-lot subdivisions are tier 5 and exempt from many obligations (s 7, s 7A).
 - Manager: not required below tier 1 (more than 100 lots) (s 119).
-- AGM: no more than 15 months apart (s 69), at least 14 days' written notice with agenda, financial statements, proposed budget and proxy statement (s 72).
+- AGM: required in any year the OC receives or pays out money (s 69(1)), no more than 15 months apart (s 69(2)), at least 14 days' written notice with agenda, financial statements, proposed budget and proxy statement (s 72).
 - Quorum: 50% of lots or lot entitlement; otherwise resolutions are interim and take effect after 29 days unless challenged (s 77, s 78).
 - Special resolution: at least 75% of votes; unanimous in a two-lot OC (s 96, s 7A).
 - Fees: by lot liability (s 28); fee notice in approved form, 28 days to pay (s 31); final fee notice, then VCAT 28 days later (s 32); interest only if resolved at a general meeting and capped at the Penalty Interest Rates Act rate (s 29).
-- Insurance: building reinstatement and replacement (s 59), public liability at least $20 million (s 60), valuation every 5 years (s 65).
+- Insurance: building reinstatement and replacement (s 59), public liability at least $20 million (s 60(3)), valuation every 5 years (s 65).
 - Records: register (s 147), keep records 7 years (s 145); OC certificate within 10 business days (s 151).
-- Breaches: internal dispute process, then notice to rectify (28 days, s 155), final notice and VCAT (s 157); breach notices by post or in person only (s 158).
+- Breaches: internal dispute process, then notice to rectify (28 days, s 155), final notice and VCAT (s 157); breach notices by post, by hand, in the lot's letterbox or to an occupier over 16, or electronically to a person who agreed (s 158 and the Electronic Transactions (Victoria) Act 2000).
 
 Key pages
 

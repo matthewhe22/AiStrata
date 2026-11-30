@@ -22,10 +22,10 @@ export const GUIDES = [
     title: 'How to run a self-managed owners corporation in Victoria',
     blurb: 'The whole job for a 3-lot OC without a manager: tiers, fees, AGMs, insurance, records and disputes.',
     existing: true, // hand-written page; summary and FAQ below are used for llms-full.txt only
-    summary: 'A Victorian owners corporation with 3 to 9 lots (tier 4) does not need a manager (s 119), but its lot owners must hold an AGM at least every 15 months (s 69) with 14 days\' notice (s 72), set a budget and fees by lot liability (s 23, s 28), give fee notices in the approved form (s 31), insure the buildings and hold at least $20 million public liability (s 59, s 60), value the buildings every 5 years (s 65), keep a register and records for 7 years (s 145, s 147), issue OC certificates within 10 business days (s 151) and follow Part 10 for breaches. Two-lot owners corporations (tier 5) are exempt from most of these (s 7A).',
+    summary: 'A Victorian owners corporation with 3 to 9 lots (tier 4) does not need a manager (s 119), but its lot owners must hold an AGM in any year the OC receives or pays out money, no more than 15 months apart (s 69) with 14 days\' notice (s 72), set a budget and fees by lot liability (s 23, s 28), give fee notices in the approved form (s 31), insure the buildings and hold at least $20 million public liability (s 59, s 60(3)), value the buildings every 5 years (s 65), keep a register and records for 7 years (s 145, s 147), issue OC certificates within 10 business days (s 151) and follow Part 10 for breaches. Two-lot owners corporations (tier 5) are exempt from most of these (s 7A).',
     faq: [
       ['Can an owners corporation in Victoria be run without a manager?', 'Yes. Only tier 1 owners corporations (more than 100 occupiable lots) must appoint a manager (s 119). Smaller owners corporations can be run by their lot owners, who must still meet the Act’s obligations.'],
-      ['What insurance must a 3-lot owners corporation have?', 'Reinstatement and replacement building insurance (s 59), public liability insurance of at least $20 million (s 60), and a building valuation at least every 5 years (s 65).'],
+      ['What insurance must a 3-lot owners corporation have?', 'Reinstatement and replacement building insurance (s 59), public liability insurance of at least $20 million (s 60(3)), and a building valuation at least every 5 years (s 65).'],
     ],
   },
   {
@@ -66,12 +66,13 @@ export const GUIDES = [
         </tbody>
       </table></div>
       <p>An owners corporation can only start a VCAT proceeding if a resolution authorises it ${s('s 18')}: an <strong>ordinary resolution</strong> if the amount claimed is no more than twice the current annual fees, otherwise a <strong>special resolution</strong>. Two-lot owners corporations are exempt ${s('s 7A')}.</p>
+      <p>An owner in arrears cannot vote on ordinary resolutions. Arrears paid in cash count up to the time of the vote; other payments count only if made at least 4 business days before ${s('s 89B')}. A fee is in arrears only once the due date on its fee notice has passed.</p>
 
       <h2 id="interest">Interest on overdue fees</h2>
       <p>An owners corporation does not have to charge interest. If it wants to, a general meeting must resolve to charge it, and the rate cannot exceed the rate fixed under the <em>Penalty Interest Rates Act 1983</em> ${s('s 29')}. The owners corporation may waive interest in a particular case.</p>
 
       <h2 id="giving">How notices can be given</h2>
-      <p>Fee notices can be given electronically (to an owner who has agreed to receive notices that way), by post to the lot or another address the owner has given, or in person. Keep fee notices as records for 7 years ${s('s 145')}.</p>
+      <p>Fee notices can be given electronically to an owner who has agreed to receive notices that way (<em>Electronic Transactions (Victoria) Act 2000</em>), by post to the owner's address for service, or by hand. Notices about breaches under Part 10 can be given by post to the lot or to the address for service, by hand, in the lot's letterbox, or by leaving them with an occupier apparently over 16 ${s('s 158')}. Keep fee notices as records for 7 years ${s('s 145')}.</p>
 
       <h2 id="voting">Arrears and voting</h2>
       <p>A lot owner in arrears cannot vote except on special or unanimous resolutions. Arrears count as paid only if paid in cash, or otherwise at least 4 business days before the vote ${s('s 89B')}.</p>`,
@@ -90,7 +91,7 @@ export const GUIDES = [
     seoTitle: 'Owners Corporation AGM Requirements in Victoria (Small OCs)',
     description: 'AGM rules for small Victorian owners corporations: 15-month limit, 14 days’ notice and what it must include, agenda, quorum, proxies, voting and interim resolutions.',
     blurb: 'The 15-month rule, 14 days’ notice, agenda, quorum, proxies and voting.',
-    summary: `A Victorian owners corporation with 3 or more lots must hold an <strong>annual general meeting</strong>, with no more than <strong>15 months</strong> between AGMs ${s('s 69')}. Each lot owner must get at least <strong>14 days' written notice</strong> including the agenda, the financial statements, the proposed budget and the right to appoint a proxy ${s('s 72')}. The quorum is 50% of the lots or of the lot entitlement ${s('s 77')}; without a quorum the meeting can proceed but its resolutions are <strong>interim</strong> ${s('s 78')}. Two-lot owners corporations are exempt ${s('s 7A')}.`,
+    summary: `A Victorian owners corporation with 3 or more lots must hold an <strong>annual general meeting</strong> in any year it receives or pays out money — in practice every year — with no more than <strong>15 months</strong> between AGMs ${s('s 69')}. Each lot owner must get at least <strong>14 days' written notice</strong> including the agenda, the financial statements, the proposed budget and the right to appoint a proxy ${s('s 72')}. The quorum is 50% of the lots or of the lot entitlement ${s('s 77')}; without a quorum the meeting can proceed but its resolutions are <strong>interim</strong> ${s('s 78')}. Two-lot owners corporations are exempt ${s('s 7A')}.`,
     body: `
       <h2 id="when">When to hold it</h2>
       <p>No more than 15 months may pass between AGMs ${s('s 69')}. Many small owners corporations hold the AGM a few months after the end of the financial year, once the financial statements are ready.</p>
@@ -111,7 +112,7 @@ export const GUIDES = [
       <h2 id="voting">Quorum, votes and resolutions</h2>
       <ul>
         <li><strong>Quorum:</strong> 50% of the total number of lots, or if that is not reached, 50% of the total lot entitlement ${s('s 77')}.</li>
-        <li><strong>No quorum:</strong> the meeting may continue but resolutions are interim. Send the minutes and interim resolutions to all owners within 14 days; they take effect after 29 days unless a special general meeting is called to consider them ${s('s 78')}.</li>
+        <li><strong>No quorum:</strong> the meeting may continue but resolutions are interim. Send the minutes and interim resolutions to all owners within 14 days; they take effect after 29 days. If notice of a special general meeting is given within those 29 days, they take effect only if confirmed at that meeting — or, if the meeting is not held within 28 days of its notice, at the end of those 28 days ${s('s 78(4)')}.</li>
         <li><strong>Votes:</strong> one vote for each lot ${s('s 87')}. A special resolution needs 75% of the total votes ${s('s 96')}.</li>
         <li><strong>Arrears:</strong> an owner in arrears cannot vote except on special or unanimous resolutions, unless the arrears were paid in cash or at least 4 business days before the meeting ${s('s 89B')}.</li>
         <li><strong>Proxies:</strong> must be in the prescribed form, name an individual and be delivered to the secretary before the meeting; they lapse after 12 months. In an owners corporation of 20 or fewer lots a person may hold a proxy for only one other owner ${s('s 89C, s 89D')}.</li>
@@ -124,7 +125,7 @@ export const GUIDES = [
       <p>Decisions can also be made by ballot, with at least 14 days' notice before the closing date and the text of the motion ${s('s 85')}. For a 3-lot owners corporation, a ballot is often the simplest way to decide something between AGMs. It does not replace the AGM itself.</p>`,
     faq: [
       ['How much notice is needed for an owners corporation AGM in Victoria?', 'At least 14 days’ written notice to each lot owner, including the agenda, financial statements, proposed budget, the text of any special or unanimous resolutions, and the right to appoint a proxy (Owners Corporations Act 2006 s 72).'],
-      ['How often must an owners corporation hold an AGM?', 'Every year, with no more than 15 months between annual general meetings (s 69). Two-lot (tier 5) owners corporations are exempt.'],
+      ['How often must an owners corporation hold an AGM?', 'Every year in which the owners corporation receives or pays out money (s 69(1)) — which is almost every year — with no more than 15 months between annual general meetings (s 69(2)). Two-lot (tier 5) owners corporations are exempt.'],
       ['What is the quorum for an owners corporation meeting?', '50% of the total number of lots, or if that is not reached, 50% of the total lot entitlement (s 77). Without a quorum, resolutions are interim and take effect after 29 days unless challenged (s 78).'],
       ['Can an owner in arrears vote at the AGM?', 'Not on ordinary resolutions, unless the arrears were paid in cash or at least 4 business days before the meeting. They can still vote on special and unanimous resolutions (s 89B).'],
     ],

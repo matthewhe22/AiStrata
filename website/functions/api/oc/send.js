@@ -119,11 +119,22 @@ export const onRequestPost = async ({ request, env }) => {
       if (content) msg.attachments = [{ filename: `${msg.subject.split(' — ')[0].replace(/[^\w ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'notice'}.pdf`, content }];
     }
 
+    // Send a few at a time (each message carries its own PDF, so the provider's batch API,
+    // which has no attachments, cannot be used). Results keep the original order.
+    const results = new Array(messages.length);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < messages.length) {
+        const i = cursor++;
+        const msg = messages[i];
+        results[i] = await sendEmail(env, { ...msg, idempotencyKey: `${m.oc.id}:${m.oc.version}:${kind}:${msg.ref || ''}:${msg.lotId || ''}:${msg.to.join(',')}` });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, messages.length) }, worker));
     const entries = [];
-    for (const msg of messages) {
-      const out = await sendEmail(env, { ...msg, idempotencyKey: `${m.oc.id}:${m.oc.version}:${kind}:${msg.ref || ''}:${msg.lotId || ''}:${msg.to.join(',')}` });
-      for (const to of msg.to) entries.push({ kind, lotId: msg.lotId, to, subject: msg.subject, status: out.ok ? 'sent' : 'failed', ref: msg.ref });
-    }
+    messages.forEach((msg, i) => {
+      for (const to of msg.to) entries.push({ kind, lotId: msg.lotId, to, subject: msg.subject, status: results[i].ok ? 'sent' : 'failed', ref: msg.ref });
+    });
     for (const lotId of post) entries.push({ kind, lotId, to: '', subject: 'Printed copy to post', status: 'post', ref: '' });
     const sentCount = entries.filter((e) => e.status === 'sent').length;
     if (!sentCount) return json({ error: 'The email could not be sent. Nothing was recorded — please try again or send it yourself.', code: 'send_failed' }, 502);
