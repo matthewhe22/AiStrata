@@ -208,6 +208,7 @@ export function viewFor(oc, member) {
     credits: (oc.credits || []).filter((c) => own(c.lotId)),
     approvals: (oc.approvals || []).map((x) => { const { requestedBy, ...rest } = x; return { ...rest, mine: requestedBy === member.userId }; }),
     assignments: oc.assignments || {},
+    delegations: oc.delegations || [],
     rulesChanges: oc.rulesChanges || [],
     esm: oc.esm,
     disputes: oc.disputes.filter((d) => own(d.raisedByLotId) || own(d.againstLotId)).map((d) => { const { raisedBy, ...rest } = d; return rest; }),

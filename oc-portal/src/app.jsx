@@ -405,7 +405,7 @@ function Shell({ store, session, onSwitch, onSignOut }) {
           </div>
           {store.mode === 'demo' && <div className="demo-banner">You're exploring a demo 3-lot OC. Changes stay in this browser. <a href="/login.html?mode=signup&next=/oc/">Create a free account</a> to manage your own.</div>}
           <main className="content" id="main" tabIndex={-1}><Page /></main>
-          <footer className="foot muted small">General information based on the Owners Corporations Act 2006 (Vic) and Regulations 2018 — not legal advice. Check current approved forms and fee units at consumer.vic.gov.au.</footer>
+          <footer className="foot muted small">General information based on the Owners Corporations Act 2006 (Vic) and Regulations 2018 — not legal advice. StrataFlow Portal is software your owners corporation uses itself: StrataFlow is not your OC manager and never holds OC money. Check current approved forms and fee units at consumer.vic.gov.au.</footer>
         </div>
       </div>
     </OcCtx.Provider>

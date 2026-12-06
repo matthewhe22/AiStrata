@@ -64,6 +64,7 @@ export function emptyOc({ id = newId('oc'), now = new Date().toISOString() } = {
     ordersNotices: [],
     disputes: [],
     credits: [],
+    delegations: [], // s 11: { id, toKind, lotId, powers[], source: 'resolution'|'instrument', resolutionId, instrumentDate, instrumentNote, from, revokedAt }
     approvals: [], // owner requests for approval of alterations / use of common property (model rules 4.1–4.3, 5.2): { id, lotId, kind, description, status, ... }
     assignments: {}, // obligation key -> { lotId, at } — shares the work between owners // fees paid in advance / overpayments: { id, lotId, date, amountCents, ref, applied: [{ levyId, paymentId, amountCents, at }], refunded: [{ at, amountCents }] }
     rulesChanges: [], // s 138–142: { id, title, change, consolidated, status: proposed|passed|lodged|recorded, ... }
@@ -186,4 +187,9 @@ export function noticeRecipients(oc, lotId) {
   }
   const emails = (lot.owners || []).filter((o) => o.email && o.emailNotices).map((o) => o.email);
   return { emails: [...new Set(emails)], needsPost: emails.length === 0, via: emails.length ? 'email' : 'post' };
+}
+
+/** Delegations (s 11) in force on `today` that include `power`. */
+export function delegationsFor(oc, power, today) {
+  return (oc.delegations || []).filter((d) => d.powers.includes(power) && d.from <= today && !(d.revokedAt && d.revokedAt <= today));
 }

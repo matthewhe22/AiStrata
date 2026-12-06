@@ -2,7 +2,7 @@
 import React, { useState } from 'react';
 import {
   totals, lotLabel, ownerNames, docs, currentInsurance, CERT_FEES, feeCapCents, addBusinessDays, addYears, STATUTORY,
-  fmtMoney, tierOf, TIER_DEFS, requirements, financialYear, insuranceHealth, effectiveDueDate, addDays, FIRST_MEETING_HANDOVER, outstandingCents,
+  fmtMoney, tierOf, TIER_DEFS, requirements, financialYear, insuranceHealth, effectiveDueDate, addDays, FIRST_MEETING_HANDOVER, outstandingCents, DELEGATION_POWERS, delegationsFor,
 } from '../../oc-core/src/index.js';
 import { useOc } from './ctx.js';
 import { usableResolutions, resolutionOptions } from './resolutions.js';
@@ -730,6 +730,7 @@ export function SettingsPage() {
           </ul>
         </Card>
       </div>
+      <DelegationsCard />
       {admin && <ExportCard />}
       {bulk && <BulkInvite rows={uninvited} onClose={() => setBulk(false)} />}
       {admin && (oc.emailLog || []).length > 0 && (
@@ -758,6 +759,14 @@ export function SettingsPage() {
 
       {prof && <FormModal title="Owners corporation details" wide onClose={() => setProf(null)} onSubmit={() => run('updateProfile', { name: prof.name, planNumber: prof.planNumber, ocNumber: prof.ocNumber, abn: prof.abn, contactEmail: prof.contactEmail, contactName: prof.contactName, contactPhone: prof.contactPhone, rules: prof.rules, rulesRecordedDate: prof.rulesRecordedDate, registeredDate: prof.registeredDate, gstRegistered: prof.gstRegistered, hasCommonProperty: prof.hasCommonProperty, hasCommonPropertyBuildings: prof.hasCommonPropertyBuildings, multiLevel: prof.multiLevel, singleDwellings: prof.singleDwellings, servicesOnly: prof.servicesOnly, address: { street: prof.street, suburb: prof.suburb, postcode: prof.postcode }, bank: { name: prof.bankName, bsb: prof.bsb, account: prof.account } })}>
         {[['name', 'Name'], ['planNumber', 'Plan number'], ['ocNumber', 'OC number'], ['abn', 'ABN'], ['street', 'Street'], ['suburb', 'Suburb'], ['postcode', 'Postcode'], ['contactEmail', 'Contact email'], ['contactName', 'Contact person (on notices)'], ['contactPhone', 'Contact phone (on notices)'], ['bankName', 'Bank account name'], ['bsb', 'BSB'], ['account', 'Account number']].map(([k, l]) => <Field key={k} label={l}><Input value={prof[k]} onChange={(v) => setProf((x) => ({ ...x, [k]: v }))} /></Field>)}
+        <div className="field-wide box-soft small">
+          <strong>Opening the OC bank account</strong> <Ref>s 27</Ref>
+          <ul>
+            <li>The owners corporation can open its own account — no manager is needed. The account must be in the OC's name, e.g. “Owners Corporation 1 {prof.planNumber || 'PS123456A'}”. Fees must be paid into it (or into a manager's account, if the OC has one).</li>
+            <li>Banks usually ask for the plan of subdivision, the OC's ABN (if any), and the minutes of the general meeting that authorised the signatories. Record that authority in Settings → Delegations (s 11).</li>
+            <li>Good practice: two signatories, with two required to approve payments.</li>
+          </ul>
+        </div>
         <Field label="Rules"><Select value={prof.rules} onChange={(v) => setProf((x) => ({ ...x, rules: v }))} options={[['model', 'Model rules'], ['registered', 'Registered rules']]} /></Field>
         <Field label="Rules recorded on"><Input type="date" value={prof.rulesRecordedDate} onChange={(v) => setProf((x) => ({ ...x, rulesRecordedDate: v }))} /></Field>
         <Field label="Plan registered on"><Input type="date" value={prof.registeredDate} onChange={(v) => setProf((x) => ({ ...x, registeredDate: v }))} /></Field>
@@ -805,6 +814,62 @@ export function SettingsPage() {
         </div>
       </FormModal>}
     </>
+  );
+}
+
+const DELEGATE_TO = { secretary: 'The secretary', chairperson: 'The chairperson', committee: 'The committee', lotOwner: 'A lot owner' };
+
+/** s 11: who the OC has authorised to act for it (notices, bank account, payments …). */
+function DelegationsCard() {
+  const { oc, role, run, today, toast } = useOc();
+  const admin = isAdmin(role);
+  const [add, setAdd] = useState(false);
+  const list = [...(oc.delegations || [])].sort((a, b) => (a.from < b.from ? 1 : -1));
+  const label = (d) => (d.toKind === 'lotOwner' ? lotLabel(oc, d.lotId) : DELEGATE_TO[d.toKind]);
+  const powerText = (k) => DELEGATION_POWERS.find(([x]) => x === k)?.[1] || k;
+  return (
+    <Card title={<>Delegations <Ref>s 11</Ref></>} action={admin && <Button size="sm" onClick={() => setAdd(true)}>Record a delegation</Button>}>
+      <p className="muted small">An owners corporation without a manager acts through the people it authorises — by resolution at a general meeting (recorded in the minutes) or by written instrument. Powers that need a special or unanimous resolution, or a general meeting, cannot be delegated.</p>
+      {list.length ? (
+        <ul className="facts">{list.map((d) => {
+          const m = d.resolutionId ? oc.motions.find((x) => x.id === d.resolutionId) : null;
+          const active = !(d.revokedAt && d.revokedAt <= today);
+          return (
+            <li key={d.id} className="row between wrap">
+              <span><strong>{label(d)}</strong> — {d.powers.map(powerText).join('; ')}
+                <div className="muted small">{d.source === 'resolution' ? `Resolution: ${m?.title || 'recorded'}${m?.decidedAt ? ` (${m.decidedAt})` : ''}` : `Instrument dated ${d.instrumentDate}: ${d.instrumentNote}`} · from <D d={d.from} />{d.revokedAt ? <> · revoked <D d={d.revokedAt} /></> : ''}</div></span>
+              <span className="row"><Badge status={active ? 'passed' : 'withdrawn'}>{active ? 'In force' : 'Revoked'}</Badge>
+                {admin && active && <Button size="sm" onClick={async () => { if (await confirmDialog('Revoke this delegation from today?', { confirmLabel: 'Revoke' })) run('revokeDelegation', { id: d.id }).catch((e) => toast(e.message, 'err')); }}>Revoke</Button>}</span>
+            </li>
+          );
+        })}</ul>
+      ) : <p className="small">No delegations recorded yet. Use the “Delegate notices and bank account” motion template in Meetings & votes, then record it here.</p>}
+      {add && <DelegationModal onClose={() => setAdd(false)} />}
+    </Card>
+  );
+}
+
+function DelegationModal({ onClose }) {
+  const { oc, run, today } = useOc();
+  const t5 = tierOf(oc) === 5;
+  const resolutions = usableResolutions(oc, today, { purposes: ['delegation', 'officers', 'general'], generalMeeting: !t5, unused: false });
+  const [f, setF] = useState({ toKind: 'secretary', lotId: oc.lots[0]?.id || '', powers: ['feeNotices'], source: resolutions.length ? 'resolution' : 'instrument', resolutionId: '', instrumentDate: today, instrumentNote: '', from: today });
+  const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  const toggle = (k) => setF((x) => ({ ...x, powers: x.powers.includes(k) ? x.powers.filter((y) => y !== k) : [...x.powers, k] }));
+  return (
+    <FormModal title="Record a delegation (s 11)" wide onClose={onClose} submitLabel="Record delegation" onSubmit={() => run('addDelegation', { ...f, resolutionId: f.resolutionId || undefined })}>
+      <Field label="Delegated to"><Select value={f.toKind} onChange={s('toKind')} options={Object.entries(DELEGATE_TO)} /></Field>
+      {f.toKind === 'lotOwner' && <Field label="Lot owner"><Select value={f.lotId} onChange={s('lotId')} options={oc.lots.map((l) => [l.id, `${lotLabel(oc, l.id)} — ${ownerNames(l)}`])} /></Field>}
+      <div className="field-wide">{DELEGATION_POWERS.map(([k, text]) => <Check key={k} checked={f.powers.includes(k)} onChange={() => toggle(k)} label={text} />)}</div>
+      <Field label="Made by"><Select value={f.source} onChange={s('source')} options={[['resolution', t5 ? 'Resolution (decision of both lots)' : 'Resolution at a general meeting'], ['instrument', 'Written instrument']]} /></Field>
+      <Field label="In force from"><Input type="date" value={f.from} onChange={s('from')} /></Field>
+      {f.source === 'resolution'
+        ? <Field label="Resolution" wide hint={t5 ? undefined : 'Must have been passed at a general meeting and recorded in its minutes (s 11(4)).'}><Select value={f.resolutionId} onChange={s('resolutionId')} options={resolutionOptions(resolutions, resolutions.length ? '— select —' : '— none yet: pass the “Delegate notices and bank account” motion first —')} /></Field>
+        : <>
+          <Field label="Date of the instrument"><Input type="date" value={f.instrumentDate} onChange={s('instrumentDate')} /></Field>
+          <Field label="Describe the instrument" wide hint="e.g. “Written delegation signed by the owners of all three lots” — add a copy in Documents"><Input value={f.instrumentNote} onChange={s('instrumentNote')} /></Field>
+        </>}
+    </FormModal>
   );
 }
 

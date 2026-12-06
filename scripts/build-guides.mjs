@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'website', 'guides');
 const SITE = 'https://strataflow.work';
-const UPDATED = '2026-11-28';
-const UPDATED_TEXT = '28 November 2026';
+const UPDATED = '2026-12-06';
+const UPDATED_TEXT = '6 December 2026';
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const strip = (s) => s.replace(/<span class="s">([^<]+)<\/span>/g, '($1)').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 const s = (ref) => `<span class="s">${ref}</span>`;
@@ -209,6 +209,48 @@ export const GUIDES = [
       ['Does a two-lot owners corporation need insurance?', 'It is exempt from the compulsory owners corporation insurance and valuation sections (s 59–62 and s 65), but each owner should make sure their policy covers shared structures and any common property.'],
       ['What is a special resolution in a two-lot owners corporation?', 'A unanimous resolution: both lots must agree (s 7A).'],
       ['Which tier is a two-lot owners corporation?', 'Tier 5 (s 7). Three to nine occupiable lots is tier 4.'],
+    ],
+    related: ['self-managed-owners-corporation-victoria', 'owners-corporation-fee-notice-victoria', 'owners-corporation-agm-victoria'],
+  },
+  {
+    slug: 'owners-corporation-without-a-manager-victoria',
+    title: 'Running an owners corporation without a manager: fees, bank account and authority (Q&A)',
+    seoTitle: 'Owners Corporation Without a Manager in Victoria: Fees, Bank Account & Authority',
+    description: 'Can Victorian lot owners levy fees, give fee notices and open the OC bank account without a registered manager? Yes — what the Owners Corporations Act 2006 actually requires.',
+    blurb: 'Who can levy fees, open the bank account and act for the OC when there is no manager — with the sections that say so.',
+    summary: `A small Victorian owners corporation does <strong>not</strong> need a registered manager. Only a tier 1 owners corporation (more than 100 lots) must appoint one, and even it can opt out by special resolution ${s('s 119')}. The owners corporation itself fixes fees ${s('s 23')}, gives fee notices ${s('s 31')} and may open and operate its own bank account in its own name ${s('s 27')}. Registration is required only for someone who carries out manager functions <strong>for a fee or reward</strong> ${s('s 178')}. Without a manager, the OC acts through office holders or lot owners it authorises by resolution at a general meeting or by written instrument ${s('s 11')}.`,
+    body: `
+      <h2 id="need-manager">Do we need a registered owners corporation manager?</h2>
+      <p>No, unless the owners corporation is tier 1. A tier 1 owners corporation must appoint a manager, but may opt out by special resolution ${s('s 119(1), (1A)')}. Tier 2, 3, 4 and 5 owners corporations <em>may</em> appoint a manager — it is optional ${s('s 119(1C)')}. An owners corporation is managed by or under the direction of its lot owners ${s('s 11(1)')}.</p>
+
+      <h2 id="fees">Can lot owners levy fees and send fee notices without a manager?</h2>
+      <p>Yes. The <strong>owners corporation</strong> fixes annual fees by resolution, usually when it approves the budget ${s('s 23')}, and it is the owners corporation that must give each lot owner a fee notice in the approved form ${s('s 31')}. Nothing in the Act reserves this to a manager. In practice the secretary or another person the OC has authorised prepares and sends the notice on the OC's behalf.</p>
+
+      <h2 id="bank">Can we open the owners corporation's bank account ourselves?</h2>
+      <p>Yes. An owners corporation may establish and operate bank accounts, and each account must be in the <strong>name of the owners corporation</strong> ${s('s 27(1)–(2)')} — for example “Owners Corporation 1 PS123456A”. All fees must be paid into a bank account of the owners corporation or of its manager ${s('s 27(3)')}; without a manager, that means the OC's own account. Fees must never be paid into a lot owner's personal account.</p>
+      <p>Banks set their own account-opening requirements. They commonly ask for the plan of subdivision, the OC's ABN (if it has one) and the minutes of the general meeting that authorised the signatories. Two signatories, with two required for payments, is good practice.</p>
+
+      <h2 id="registration">So what does the “registered manager” rule actually cover?</h2>
+      <p>A person must not carry out any function as the manager of an owners corporation <strong>for fee or reward</strong> unless registered ${s('s 178')}. A manager who is paid must be registered ${s('s 119(2)')} and hold professional indemnity insurance ${s('s 119(5)')}, and the appointment must use the approved form and last no more than 3 years ${s('s 119(1D), (3)')}. Lot owners who look after their own owners corporation without payment are not managers for fee or reward.</p>
+
+      <h2 id="pay-owner">Can we pay one of the owners to do the work?</h2>
+      <p>Be careful. If a lot owner is paid to carry out manager functions, they are acting for fee or reward and would need to be registered ${s('s 178')}. Reimbursing genuine out-of-pocket costs approved by the OC is different from paying someone to manage. If you want to pay for management, appoint a registered manager.</p>
+
+      <h2 id="authority">Who can act for the owners corporation?</h2>
+      <p>The owners corporation can delegate any of its powers or functions to the committee, a manager, a lot owner, the chairperson, the secretary or an employee — <strong>by instrument or by resolution at a general meeting</strong> ${s('s 11(2)')}. A delegation by resolution is effective only if it is recorded in the minutes ${s('s 11(4)')}. Powers that need a unanimous or special resolution, or a resolution at a general meeting, cannot be delegated, nor can the power to delegate ${s('s 11(3)')}. If the OC has a committee and no other delegation is in force, the committee has the OC's delegable powers ${s('s 11(5)')}.</p>
+      <p>A simple approach for a small OC: at the AGM, pass an ordinary resolution delegating to the secretary the power to give fee notices and other notices, and naming two owners as bank signatories. Keep the minutes.</p>
+
+      <h2 id="software">Does using StrataFlow Portal make StrataFlow our manager?</h2>
+      <p>No. StrataFlow Portal is software your owners corporation uses itself: your office holders prepare and send notices, record payments and keep the records. StrataFlow does not carry out manager functions for you, and it never receives or holds owners corporation money — owners pay fees straight into the OC's own bank account ${s('s 27')}.</p>
+
+      <h2 id="when-manager">When is a manager worth it?</h2>
+      <p>A registered manager can make sense for larger owners corporations, or when no owner has the time to be secretary or treasurer. For a 3-lot owners corporation, the main obligations — an AGM, approved fee notices, insurance, a valuation every 5 years and a register — are manageable by the owners themselves.</p>`,
+    faq: [
+      ['Does a small owners corporation in Victoria need a registered manager?', 'No. Only a tier 1 owners corporation (more than 100 lots) must appoint a manager, and it can opt out by special resolution (s 119(1), (1A)). Tiers 2 to 5 may appoint one if they wish (s 119(1C)).'],
+      ['Can lot owners send fee notices without a manager?', 'Yes. The owners corporation fixes fees by resolution (s 23) and must give fee notices in the approved form (s 31). The secretary or another person the OC has authorised can prepare and send them.'],
+      ['Can an owners corporation open its own bank account without a manager?', 'Yes. An owners corporation may establish and operate bank accounts, which must be in its own name, and fees must be paid into the OC\'s account or its manager\'s account (s 27).'],
+      ['Who must be a registered owners corporation manager?', 'Anyone who carries out functions as the manager of an owners corporation for fee or reward (s 178). Unpaid lot owners running their own owners corporation do not need to be registered.'],
+      ['How does an owners corporation authorise someone to act for it?', 'By instrument, or by resolution at a general meeting recorded in the minutes (s 11(2), (4)). Powers needing a special or unanimous resolution, or a general meeting, cannot be delegated (s 11(3)).'],
     ],
     related: ['self-managed-owners-corporation-victoria', 'owners-corporation-fee-notice-victoria', 'owners-corporation-agm-victoria'],
   },

@@ -1020,3 +1020,23 @@ test('posted interest appears on the final notice; the treasurer can classify in
   t.run('updateSettings', { taxCategory: { category: 'Laundry rebate', kind: 'nonMutual' } });
   assert.equal(oc.taxSummary(t.get(), '2026-08-01').nonMutualCents, 4000);
 });
+
+test('s 11 delegations: by general-meeting resolution or instrument, revocable, and a gentle reminder without email', () => {
+  const t = threeLotOc();
+  assert.throws(() => t.run('addDelegation', { toKind: 'secretary', powers: ['feeNotices'], source: 'resolution' }), /needs an OC resolution/);
+  const mo = passMotion(t, { title: 'Delegate notices and bank account', category: 'delegation', meetingDate: '2026-06-20' });
+  const id = t.run('addDelegation', { toKind: 'secretary', powers: ['feeNotices', 'bankAccount', 'nonsense'], source: 'resolution', resolutionId: mo, from: '2026-06-20' }, admin('2026-06-21')).id;
+  let o = t.get();
+  assert.deepEqual(o.delegations[0].powers, ['feeNotices', 'bankAccount']);
+  assert.equal(oc.delegationsFor(o, 'feeNotices', '2026-07-01').length, 1);
+  assert.throws(() => t.run('addDelegation', { toKind: 'lotOwner', lotId: t.ids[1], powers: ['payments'], source: 'instrument', instrumentDate: '2026-07-01' }, admin('2026-07-02')), /Describe the instrument/);
+  t.run('addDelegation', { toKind: 'lotOwner', lotId: t.ids[1], powers: ['payments'], source: 'instrument', instrumentDate: '2026-07-01', instrumentNote: 'Signed by all owners' }, admin('2026-07-02'));
+  t.run('revokeDelegation', { id }, admin('2026-08-01'));
+  o = t.get();
+  assert.equal(oc.delegationsFor(o, 'feeNotices', '2026-08-02').length, 0);
+  // Reminder appears in the calendar but never in reminder emails.
+  const t2 = threeLotOc();
+  t2.run('raiseFees', { budgetId: approvedBudget(t2) }, admin('2026-06-01'));
+  assert.ok(oc.buildObligations(t2.get(), '2026-06-10').some((x) => x.key.startsWith('delegation-')));
+  assert.ok(!oc.reminderItems(t2.get(), '2026-06-10').some((x) => x.key.startsWith('delegation-')));
+});

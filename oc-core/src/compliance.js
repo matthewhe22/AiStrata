@@ -9,7 +9,7 @@
 import { STATUTORY, CERT_FEES, feeCapCents, cite } from './law.js';
 import {
   tierOf, reqsOf, totals, currentFy, budgetFor, lastAgm, upcomingMeetings, currentInsurance,
-  latestInsurance, lotLabel,
+  latestInsurance, lotLabel, delegationsFor,
 } from './model.js';
 import { levyStatus, outstandingCents, lotCreditCents } from './levies.js';
 import { inForce } from './voting.js';
@@ -190,6 +190,25 @@ export function buildObligations(oc, today = todayIso()) {
         due: b.vcat.map((x) => x.st.since).sort()[0],
         required: false,
         route: 'levies',
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- delegations (s 11)
+  if (oc.levies.length || oc.transactions.length) {
+    const missing = [['feeNotices', 'giving fee notices'], ['bankAccount', 'operating the bank account']].filter(([k]) => !delegationsFor(oc, k, today).length);
+    if (missing.length) {
+      push({
+        key: `delegation-${missing.map(([k]) => k).join('-')}`,
+        title: `Record who is authorised for ${missing.map(([, t]) => t).join(' and ')}`,
+        category: 'Governance',
+        ref: cite('s11'),
+        why: 'Without a manager, the OC acts through people it authorises. A delegation by resolution at a general meeting (recorded in the minutes) or by written instrument shows the secretary or treasurer acts for the OC — useful if a fee notice or payment is ever challenged.',
+        how: 'Pass the “Delegate notices and bank account” motion at the next general meeting (or sign a written instrument), then record it in Settings → Delegations.',
+        status: 'option',
+        noEmail: true,
+        required: false,
+        route: 'settings',
       });
     }
   }
@@ -689,7 +708,8 @@ export function setupSteps(oc, today = todayIso()) {
 /** Reminder digest: what to tell administrators about (overdue + due within 7 days, required items). */
 export function reminderItems(oc, today = todayIso()) {
   return buildObligations(oc, today)
-    .filter((o) => o.status === 'overdue' || o.status === 'option' || (o.status === 'due_soon' && o.due && daysBetween(today, o.due) <= 7))
+    // Good-practice suggestions (noEmail) stay in the calendar but never trigger reminder emails.
+    .filter((o) => !o.noEmail && (o.status === 'overdue' || o.status === 'option' || (o.status === 'due_soon' && o.due && daysBetween(today, o.due) <= 7)))
     .map((o) => ({ key: o.key, title: o.title, due: o.due, status: o.status, ref: o.ref }));
 }
 
