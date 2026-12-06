@@ -3,7 +3,7 @@ import React, { useMemo, useState } from 'react';
 import {
   levyStatus, outstandingCents, lotBalance, planLevyRun, budgetFor, budgetTotals, currentFy, financialYear,
   financialStatement, gstSummary, fundBalances, lotLabel, ownerNames, fmtMoney, addDays, addMonths, docs, sum, tierOf,
-  currentAnnualFeesCents, STATUTORY, noticeRecipients, readBankCsv, matchDeposits, allocateDeposits, effectiveDueDate, proceedingsResolutionType, interestCents, reconciliationStatus, taxSummary,
+  currentAnnualFeesCents, STATUTORY, noticeRecipients, readBankCsv, matchDeposits, allocateDeposits, effectiveDueDate, proceedingsResolutionType, interestCents, reconciliationStatus, taxSummary, delegationsFor,
 } from '../../oc-core/src/index.js';
 import { useOc } from './ctx.js';
 import { usableResolutions, resolutionOptions } from './resolutions.js';
@@ -325,6 +325,9 @@ function NoticeModal({ levy, kind, onClose }) {
         {kind === 'final'
           ? <p>A final notice tells the owner the OC intends to apply to VCAT if the amount is not paid within 28 days <Ref>s 32</Ref>. Speak to the owner first — a payment plan is usually faster and cheaper.</p>
           : <p>The fee notice gives the owner 28 days to pay and must state the interest rate (if any) and the dispute process <Ref>s 31</Ref>.{t5 ? ' Two-lot OCs need not use the approved form.' : ''}</p>}
+        {delegationsFor(oc, 'feeNotices', today).length
+          ? <p className="muted small">Given on behalf of the OC under a delegation recorded in Settings <Ref>s 11</Ref>.</p>
+          : <p className="muted small">Tip: record who the OC has authorised to give notices (Settings → Delegations, <Ref>s 11</Ref>) — it helps if a notice is ever challenged.</p>}
         {eligible.map((l) => (
           <label key={l.id} className="check"><input type="checkbox" checked={ids.includes(l.id)} onChange={(e) => setIds((x) => (e.target.checked ? [...x, l.id] : x.filter((i) => i !== l.id)))} />
             <span>{l.description} — {fmtMoney(outstandingCents(l))}</span></label>

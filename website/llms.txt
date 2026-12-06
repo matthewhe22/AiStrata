@@ -35,7 +35,7 @@ StrataFlow Portal — for self-managed owners corporations (Victoria)
 - Access: office holders manage records; each lot owner joins with a single-use invitation link and sees the OC's records and their own lot.
 - Not legal advice: it applies the Act and Regulations to the OC's records and cites sections.
 - Pages: https://strataflow.work/self-managed (overview, key rules, FAQ) · https://strataflow.work/oc/?demo=1 (demo)
-- Guides: https://strataflow.work/guides/ — running a self-managed OC (/guides/self-managed-owners-corporation-victoria), fee notices (/guides/owners-corporation-fee-notice-victoria), AGMs (/guides/owners-corporation-agm-victoria), OC certificates (/guides/owners-corporation-certificate-victoria), two-lot OCs (/guides/two-lot-owners-corporation-victoria)
+- Guides: https://strataflow.work/guides/ — running a self-managed OC (/guides/self-managed-owners-corporation-victoria), fee notices (/guides/owners-corporation-fee-notice-victoria), AGMs (/guides/owners-corporation-agm-victoria), OC certificates (/guides/owners-corporation-certificate-victoria), two-lot OCs (/guides/two-lot-owners-corporation-victoria), running an OC without a manager — fees, bank account and authority Q&A (/guides/owners-corporation-without-a-manager-victoria)
 - Full-text Q&A for assistants: https://strataflow.work/llms-full.txt
 
 Key rules for a 3-lot owners corporation in Victoria (Owners Corporations Act 2006)
@@ -46,6 +46,7 @@ Key rules for a 3-lot owners corporation in Victoria (Owners Corporations Act 20
 - Quorum: 50% of lots or lot entitlement; otherwise resolutions are interim and take effect after 29 days unless challenged (s 77, s 78).
 - Special resolution: at least 75% of votes; unanimous in a two-lot OC (s 96, s 7A).
 - Fees: by lot liability (s 28); fee notice in approved form, 28 days to pay (s 31); final fee notice, then VCAT 28 days later (s 32); interest only if resolved at a general meeting and capped at the Penalty Interest Rates Act rate (s 29).
+- No manager needed for tiers 2–5 (s 119(1C)); the OC itself fixes fees (s 23), gives fee notices (s 31) and opens its own bank account in its own name (s 27); only people paid to act as manager must be registered (s 178); the OC authorises office holders by resolution at a general meeting or by instrument (s 11). StrataFlow Portal is software the OC uses itself — StrataFlow is not a manager and never holds OC money.
 - Insurance: building reinstatement and replacement (s 59), public liability at least $20 million (s 60(3)), valuation every 5 years (s 65).
 - Records: register (s 147), keep records 7 years (s 145); OC certificate within 10 business days (s 151).
 - Breaches: internal dispute process, then notice to rectify (28 days, s 155), final notice and VCAT (s 157); breach notices by post, by hand, in the lot's letterbox or to an occupier over 16, or electronically to a person who agreed (s 158 and the Electronic Transactions (Victoria) Act 2000).

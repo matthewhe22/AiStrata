@@ -2,7 +2,7 @@
 
 > Full-text answers from StrataFlow's guides for lot owners running a small owners
 > corporation in Victoria without a manager. Based on the Owners Corporations Act 2006 (Vic)
-> and Owners Corporations Regulations 2018, as at 28 November 2026. General information, not legal advice.
+> and Owners Corporations Regulations 2018, as at 6 December 2026. General information, not legal advice.
 > Product: StrataFlow Portal (free) — https://strataflow.work/self-managed · Guides index: https://strataflow.work/guides/
 
 ## How to run a self-managed owners corporation in Victoria
@@ -83,3 +83,23 @@ A: A unanimous resolution: both lots must agree (s 7A).
 
 Q: Which tier is a two-lot owners corporation?
 A: Tier 5 (s 7). Three to nine occupiable lots is tier 4.
+
+## Running an owners corporation without a manager: fees, bank account and authority (Q&A)
+URL: https://strataflow.work/guides/owners-corporation-without-a-manager-victoria
+
+A small Victorian owners corporation does not need a registered manager. Only a tier 1 owners corporation (more than 100 lots) must appoint one, and even it can opt out by special resolution (s 119). The owners corporation itself fixes fees (s 23), gives fee notices (s 31) and may open and operate its own bank account in its own name (s 27). Registration is required only for someone who carries out manager functions for a fee or reward (s 178). Without a manager, the OC acts through office holders or lot owners it authorises by resolution at a general meeting or by written instrument (s 11).
+
+Q: Does a small owners corporation in Victoria need a registered manager?
+A: No. Only a tier 1 owners corporation (more than 100 lots) must appoint a manager, and it can opt out by special resolution (s 119(1), (1A)). Tiers 2 to 5 may appoint one if they wish (s 119(1C)).
+
+Q: Can lot owners send fee notices without a manager?
+A: Yes. The owners corporation fixes fees by resolution (s 23) and must give fee notices in the approved form (s 31). The secretary or another person the OC has authorised can prepare and send them.
+
+Q: Can an owners corporation open its own bank account without a manager?
+A: Yes. An owners corporation may establish and operate bank accounts, which must be in its own name, and fees must be paid into the OC's account or its manager's account (s 27).
+
+Q: Who must be a registered owners corporation manager?
+A: Anyone who carries out functions as the manager of an owners corporation for fee or reward (s 178). Unpaid lot owners running their own owners corporation do not need to be registered.
+
+Q: How does an owners corporation authorise someone to act for it?
+A: By instrument, or by resolution at a general meeting recorded in the minutes (s 11(2), (4)). Powers needing a special or unanimous resolution, or a general meeting, cannot be delegated (s 11(3)).

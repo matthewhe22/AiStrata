@@ -174,6 +174,15 @@ export function cite(...keys) {
  * the first meeting) and s 67A (disclosures). AustLII consolidation, checked Nov 2026;
  * para (h) is repealed.
  */
+/** Powers an OC commonly delegates to an office holder or lot owner (s 11(2)). */
+export const DELEGATION_POWERS = [
+  ['feeNotices', 'Give fee notices, final fee notices and other notices on behalf of the OC'],
+  ['bankAccount', 'Operate the OC bank account (authorised signatory)'],
+  ['payments', 'Approve and pay expenses within the approved budget'],
+  ['contracts', 'Engage contractors and sign contracts within the approved budget'],
+  ['records', 'Keep the OC register and records, and issue OC certificates'],
+];
+
 export const FIRST_MEETING_HANDOVER = [
   ['register', 's 67(1)(a)', 'The owners corporation register'],
   ['accounts', 's 67(1)(b)', 'Any accounts or records made on behalf of the owners corporation'],

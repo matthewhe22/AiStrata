@@ -9,7 +9,7 @@
 // - Audit summaries never contain email addresses or phone numbers: every
 //   member can read the activity log.
 
-import { STATUTORY, CERT_FEES, feeCapCents } from './law.js';
+import { STATUTORY, CERT_FEES, feeCapCents, DELEGATION_POWERS } from './law.js';
 import {
   clone, newId, toCents, assert, OcError, todayIso, isIsoDate, financialYear, addDays, addMonths, sum, allocate, fmtMoney,
 } from './util.js';
@@ -28,10 +28,10 @@ const OWNER_COMMANDS = new Set(['castVote', 'reportMaintenance', 'raiseDispute',
 export const LIMITS = {
   lots: 120, members: 200, budgets: 50, levies: 6000, transactions: 8000, meetings: 300, motions: 1000, proxies: 500,
   insurance: 300, valuations: 100, maintenance: 1500, contracts: 300, ordersNotices: 300, disputes: 500,
-  certificates: 1000, documents: 3000, tasks: 500, emailLog: 600, rulesChanges: 100, credits: 500, approvals: 500,
+  certificates: 1000, documents: 3000, tasks: 500, emailLog: 600, rulesChanges: 100, credits: 500, approvals: 500, delegations: 100,
 };
 
-export const MOTION_CATEGORIES = ['budget', 'expenditure', 'levy', 'interest', 'officers', 'rules', 'insurance', 'legal', 'general'];
+export const MOTION_CATEGORIES = ['budget', 'expenditure', 'levy', 'interest', 'officers', 'delegation', 'rules', 'insurance', 'legal', 'general'];
 
 const str = (v, max = 2000) => String(v ?? '').trim().slice(0, max);
 const date = (v, label) => {
@@ -308,6 +308,42 @@ const handlers = {
       resolutionId: p.resolutionId || null,
     };
     return { summary: 'Recorded office holders' };
+  },
+
+  /**
+   * s 11(2): record a delegation of OC powers to an office holder, a lot owner or the committee —
+   * by resolution at a general meeting (recorded in the minutes, s 11(4)) or by instrument.
+   * Powers needing a special/unanimous resolution or a general meeting cannot be delegated (s 11(3)).
+   */
+  addDelegation(oc, p, ctx) {
+    const toKind = ['secretary', 'chairperson', 'lotOwner', 'committee'].includes(p.toKind) ? p.toKind : null;
+    assert(toKind, 'Choose who the power is delegated to');
+    const lotId = toKind === 'lotOwner' ? find(oc.lots, p.lotId, 'Lot').id : null;
+    const keys = DELEGATION_POWERS.map(([k]) => k);
+    const powers = [...new Set((p.powers || []).filter((k) => keys.includes(k)))];
+    assert(powers.length, 'Choose at least one power to delegate');
+    const source = p.source === 'instrument' ? 'instrument' : 'resolution';
+    const d = { id: newId('dlg'), toKind, lotId, powers, source, from: optDate(p.from, 'Start date') || ctx.today, note: str(p.note, 500), recordedAt: ctx.today };
+    if (source === 'resolution') {
+      const m = requireResolution(oc, p.resolutionId, { purposes: ['delegation', 'officers', 'general'], today: ctx.today, generalMeeting: tierOf(oc) !== 5, singleUse: false, what: 'A delegation of OC powers' });
+      d.resolutionId = m.id;
+    } else {
+      d.instrumentDate = date(p.instrumentDate, 'Date of the instrument');
+      assert(d.instrumentDate <= ctx.today, 'The instrument date cannot be in the future');
+      d.instrumentNote = str(p.instrumentNote, 300);
+      assert(d.instrumentNote, 'Describe the instrument (e.g. "Written delegation signed by all lot owners") and keep a copy in Documents');
+      d.documentId = p.documentId ? find(oc.documents, p.documentId, 'Document').id : null;
+    }
+    oc.delegations.push(d);
+    return { summary: `Recorded a delegation (s 11) to ${toKind === 'lotOwner' ? lotLabel(oc, lotId) : toKind}: ${powers.length} power${powers.length === 1 ? '' : 's'}`, id: d.id };
+  },
+
+  revokeDelegation(oc, p, ctx) {
+    const d = find(oc.delegations, p.id, 'Delegation');
+    assert(!d.revokedAt, 'This delegation was already revoked');
+    d.revokedAt = optDate(p.date, 'Revocation date') || ctx.today;
+    d.revokedNote = str(p.note, 300);
+    return { summary: 'Revoked a delegation (s 11)' };
   },
 
   // ------------------------------------------------------------ budget & fees

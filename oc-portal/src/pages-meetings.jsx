@@ -18,7 +18,7 @@ function useSender() {
 
 const PURPOSES = [
   ['general', 'General'], ['budget', 'Budget and fees'], ['expenditure', 'Spending / works'], ['levy', 'Special levy'],
-  ['interest', 'Interest on overdue fees'], ['officers', 'Office holders / committee'], ['rules', 'Rules'], ['insurance', 'Insurance'], ['legal', 'Legal proceedings / VCAT'],
+  ['interest', 'Interest on overdue fees'], ['officers', 'Office holders / committee'], ['delegation', 'Delegation of OC powers (s 11)'], ['rules', 'Rules'], ['insurance', 'Insurance'], ['legal', 'Legal proceedings / VCAT'],
 ];
 
 export function MeetingsPage() {
@@ -77,6 +77,7 @@ function NewMotion({ via, meetingId, onClose }) {
   const presets = [
     ['Approve budget and fees', 'budget', 'ordinary', 'That the owners corporation approves the attached budget for the financial year and fixes annual fees in proportion to lot liability.'],
     ['Approve repair expenditure', 'expenditure', 'ordinary', 'That the owners corporation approves expenditure of $____ with ____ for ____, funded from the ____ fund.'],
+    ['Delegate notices and bank account', 'delegation', 'ordinary', 'That, under section 11 of the Owners Corporations Act 2006, the owners corporation delegates to the secretary, ____ (Lot __), the power to give fee notices and other notices on behalf of the owners corporation, and authorises ____ (Lot __) and ____ (Lot __) as signatories to operate the owners corporation bank account, any payment requiring two signatories; this delegation continues until revoked by the owners corporation.'],
     ['Elect chairperson and secretary', 'officers', 'ordinary', 'That ____ (Lot __) is elected chairperson and ____ (Lot __) is elected secretary of the owners corporation.'],
     ['Adopt interest on overdue fees', 'interest', 'ordinary', 'That, under section 29, interest at ___% per annum (not exceeding the Penalty Interest Rates Act rate) is payable on fees that remain unpaid after the due date.'],
     ['Special levy', 'levy', 'ordinary', 'That a special levy of $____ is raised under section 24 for ____, payable by ____, in proportion to lot liability.'],
